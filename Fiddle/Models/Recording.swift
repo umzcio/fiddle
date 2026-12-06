@@ -34,9 +34,9 @@ extension RecordedEvent {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         kind       = try c.decodeIfPresent(Kind.self,        forKey: .kind)       ?? .down
         button     = try c.decodeIfPresent(MouseButton.self, forKey: .button)     ?? .left
-        x          = try c.decodeIfPresent(Int.self,         forKey: .x)          ?? 0
-        y          = try c.decodeIfPresent(Int.self,         forKey: .y)          ?? 0
-        delayMs    = try c.decodeIfPresent(Int.self,         forKey: .delayMs)    ?? 0
+        x          = StepBounds.coordinate(try c.decodeIfPresent(Int.self, forKey: .x) ?? 0)
+        y          = StepBounds.coordinate(try c.decodeIfPresent(Int.self, forKey: .y) ?? 0)
+        delayMs    = StepBounds.delay(try c.decodeIfPresent(Int.self,      forKey: .delayMs) ?? 0)
         clickState = try c.decodeIfPresent(Int.self,         forKey: .clickState) ?? 1
     }
 }

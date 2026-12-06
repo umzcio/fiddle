@@ -136,17 +136,17 @@ final class SettingsStore {
         /// Found without a valid seal under fiddle's own id (key deleted or
         /// unreadable).
         case unverified
-        /// Sealed by fiddle 1.1.0, which did not track where saved automation
-        /// came from (and which another process could run to seal planted
-        /// settings with the real key).
+        /// Sealed by a release up to 1.1.2 under the legacy scheme, which any
+        /// of those releases (or a swapped login keychain) can produce, so the
+        /// seal says nothing about where the settings came from.
         case olderVersion
     }
 
     private static let key = "fiddle.settings.v1"
     private static let sealKey = key + ".seal"
     private static let trustKey = key + ".trust"
-    /// fiddle's bundle id before 1.1.0. Its settings are imported only on
-    /// fiddle's first launch under the new id (no seal key yet).
+    /// fiddle's bundle id before 1.1.0. Its settings are imported only when
+    /// fiddle has never run under the new id (no seal key of any kind).
     static let legacySuite = "edu.umontana.fiddle"
 
     private let defaults: UserDefaults
@@ -187,34 +187,49 @@ final class SettingsStore {
             return
         }
         #endif
-        self.init(defaults: .standard, keys: KeychainSettingsKey(), legacy: UserDefaults(suiteName: Self.legacySuite))
+        #if DEBUG
+        // Debug builds carry no keychain entitlement (no provisioning profile).
+        self.init(defaults: .standard, keys: LoginKeychainSettingsKey(), legacy: UserDefaults(suiteName: Self.legacySuite))
+        #else
+        self.init(defaults: .standard, keys: DataProtectionSettingsKey(), legacyKeys: LoginKeychainSettingsKey(),
+                  legacy: UserDefaults(suiteName: Self.legacySuite))
+        #endif
     }
 
-    init(defaults: UserDefaults, keys: SettingsKeyStore, legacy: UserDefaults? = nil, isScratch: Bool = false) {
+    /// - Parameters:
+    ///   - keys: where the current (v2) seal key lives.
+    ///   - legacyKeys: the key releases up to 1.1.2 sealed with, read only to
+    ///     recognize their settings, which are adopted and never trusted.
+    ///   - legacy: the defaults suite of fiddle's pre-1.1.0 bundle id.
+    init(defaults: UserDefaults, keys: SettingsKeyStore, legacyKeys: SettingsKeyStore? = nil,
+         legacy: UserDefaults? = nil, isScratch: Bool = false) {
         self.defaults = defaults
         self.isScratch = isScratch
         self.settings = .default
         let own = defaults.data(forKey: Self.key)
+        let state = defaults.data(forKey: Self.trustKey) ?? Data()
+        let seal = defaults.data(forKey: Self.sealKey)
+        let legacyLookup = legacyKeys?.loadKey()
+        /// Whether `own` carries a legacy-scheme seal under the legacy key.
+        func sealedByOlderRelease(_ own: Data) -> Bool {
+            guard case .found(let legacyKey)? = legacyLookup, let seal else { return false }
+            return SettingsSeal.verify(own, state: state, seal: seal, key: legacyKey, scheme: .legacy)
+        }
 
         switch keys.loadKey() {
         case .found(let key):
             sealingKey = key
             if let own {
-                let state = defaults.data(forKey: Self.trustKey) ?? Data()
-                if let seal = defaults.data(forKey: Self.sealKey),
-                   SettingsSeal.verify(own, state: state, seal: seal, key: key),
+                if let seal,
+                   SettingsSeal.verify(own, state: state, seal: seal, key: key, scheme: .v2),
                    let stored = try? JSONDecoder().decode(TrustState.self, from: state) {
                     settings = decode(own)
                     trust = stored
-                    if !stored.tracksItems {
-                        // Nothing in a 1.1.0 state vouches for the saved
-                        // automation, and its bindings were read back from
-                        // unsealed defaults. Reseal in a form 1.1.0 cannot write.
-                        flagAllSavedAutomation()
-                        trust.bindings = nil
-                        adoption = .olderVersion
-                        save()
-                    }
+                } else if sealedByOlderRelease(own) {
+                    // An older release, or a swapped login keychain, sealed
+                    // these; adopt them like unsealed settings and reseal.
+                    adopt(own, as: .olderVersion)
+                    save()
                 } else {
                     // Defaults hold no planted target, so full trust is safe;
                     // the nil bindings make launch reset the hotkeys too.
@@ -233,9 +248,13 @@ final class SettingsStore {
         case .missing:
             sealingKey = keys.createKey()
             if let own {
-                adopt(own, as: .unverified)
-            } else if let inherited = legacy?.data(forKey: Self.key) {
+                adopt(own, as: sealedByOlderRelease(own) ? .olderVersion : .unverified)
+            } else if legacyLookup == nil || legacyLookup?.isMissing == true,
+                      let inherited = legacy?.data(forKey: Self.key) {
                 adopt(inherited, as: .inherited)
+            } else if legacyLookup?.isMissing == false {
+                // An earlier 1.1.x ran here, yet its settings are gone.
+                didFindSettingsMissing = true
             }
             save()
         case .unavailable:
@@ -261,8 +280,13 @@ final class SettingsStore {
         trust.unverifiedMacroSteps = settings.macros.filter { !$0.steps.isEmpty }.map { Self.stepsDigest($0.steps) }
         trust.unverifiedProfiles = settings.profiles.map(\.id)
         trust.unverifiedRecording = !settings.recording.isEmpty
-        trust.tracksItems = true
+        trust.unverifiedModes = Self.modesWithInputConfigs.map(\.rawValue)
     }
+
+    /// Modes whose stored configuration decides where, how often or which
+    /// input fiddle synthesizes. (Wake Lock posts no input; the Click
+    /// Recorder's repeat count is harmless once its recording is flagged.)
+    static let modesWithInputConfigs: [AutomationMode] = [.clicker, .keyboard, .jiggler, .antiAFK]
 
     /// A short digest of a macro's steps, to recognize its content under
     /// another id.
@@ -307,6 +331,15 @@ final class SettingsStore {
     }
     func confirmProfile(_ id: String) { trust.unverifiedProfiles.removeAll { $0 == id }; save() }
     func confirmRecording() { trust.unverifiedRecording = false; save() }
+
+    func isUnverifiedModeConfig(_ mode: AutomationMode) -> Bool { trust.unverifiedModes.contains(mode.rawValue) }
+    /// The user saw and accepted these modes' stored configurations.
+    func confirmModeConfigs(_ modes: [AutomationMode]) {
+        let raw = Set(modes.map(\.rawValue))
+        guard trust.unverifiedModes.contains(where: raw.contains) else { return }
+        trust.unverifiedModes.removeAll { raw.contains($0) }
+        save()
+    }
 
     /// Whether a hotkey may start this mode with its stored configuration.
     func isTrustedForHotkeys(_ mode: AutomationMode) -> Bool {
@@ -370,10 +403,10 @@ final class SettingsStore {
             if !digests.contains(d) { digests.append(d) }
         }
         let imported = trust.unverifiedRecording
-            ? Array(RecordedSequence.importedMacroSteps(RecordedSequence.displaySteps(settings.recording)).prefix(8))
+            ? RecordedSequence.importedMacroSteps(RecordedSequence.displaySteps(settings.recording))
             : []
         for m in macros where !flagged.contains(m.id) && !m.steps.isEmpty {
-            if digests.contains(Self.stepsDigest(m.steps)) || Self.contains(m.steps, imported) {
+            if digests.contains(Self.stepsDigest(m.steps)) || Self.holdsImport(m.steps, imported) {
                 flagged.append(m.id)
                 digests.append(Self.stepsDigest(m.steps))
             }
@@ -381,6 +414,23 @@ final class SettingsStore {
         trust.unverifiedMacros = flagged
         trust.unverifiedMacroSteps = Array(digests.suffix(Self.maxStepDigests))
         save()
+    }
+
+    /// Whether `steps` holds steps imported from a recording: its first eight
+    /// imported steps anywhere, or, because the 10,000-step cap can cut an
+    /// import short, any leading part of them that ends the macro and
+    /// contains a click or move.
+    private static func holdsImport(_ steps: [MacroStep], _ imported: [MacroStep]) -> Bool {
+        guard !imported.isEmpty else { return false }
+        if contains(steps, Array(imported.prefix(8))) { return true }
+        // A tail of `steps` that starts where the import starts.
+        for start in steps.indices where steps[start] == imported[0] {
+            let k = steps.count - start
+            guard k <= imported.count else { continue }
+            if steps[start...].elementsEqual(imported[..<k]),
+               imported[..<k].contains(where: { $0.kind != .wait }) { return true }
+        }
+        return false
     }
 
     /// Whether `steps` holds `run` as a contiguous stretch (false for an empty run).

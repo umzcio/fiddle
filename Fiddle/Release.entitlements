@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	  Release-only. Lets fiddle keep its settings seal key in the data
+	  protection keychain under its own access group, which macOS enforces
+	  against fiddle's code signature (see SettingsSeal.swift). A restricted
+	  entitlement: the build needs a Developer ID provisioning profile, which
+	  Xcode creates (scripts/build-app.sh passes -allowProvisioningUpdates).
+	-->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)com.zapps.fiddle</string>
+	</array>
+</dict>
+</plist>

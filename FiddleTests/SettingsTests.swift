@@ -418,23 +418,30 @@ final class SettingsTests: XCTestCase {
 /// finds the key its predecessor created and nothing touches the real Keychain.
 final class SuiteKeyStore: SettingsKeyStore {
     private let defaults: UserDefaults
+    private let name: String
     var unavailable = false
-    init(_ defaults: UserDefaults) { self.defaults = defaults }
+    init(_ defaults: UserDefaults, name: String = "test.sealKey") { self.defaults = defaults; self.name = name }
 
     func loadKey() -> SettingsKeyLookup {
         if unavailable { return .unavailable }
-        guard let data = defaults.data(forKey: "test.sealKey") else { return .missing }
+        guard let data = defaults.data(forKey: name) else { return .missing }
         return .found(SymmetricKey(data: data))
     }
 
     func createKey() -> SymmetricKey? {
         if unavailable { return nil }
         let key = SymmetricKey(size: .bits256)
-        defaults.set(key.withUnsafeBytes { Data($0) }, forKey: "test.sealKey")
+        defaults.set(key.withUnsafeBytes { Data($0) }, forKey: name)
         return key
     }
 
-    func deleteKey() { defaults.removeObject(forKey: "test.sealKey") }
+    /// The stored key, created if needed.
+    var key: SymmetricKey {
+        if case .found(let k) = loadKey() { return k }
+        return createKey()!
+    }
+
+    func deleteKey() { defaults.removeObject(forKey: name) }
 }
 
 @MainActor
@@ -725,35 +732,135 @@ final class SettingsSealTests: XCTestCase {
         XCTAssertFalse(store.isUnverifiedMacro("mine"))
     }
 
-    // MARK: States sealed by 1.1.0 (find_01PSicfDzLwmjEUtVtx8xWBY)
+    // MARK: Legacy-scheme seals (releases up to 1.1.2, or a swapped login keychain)
 
-    /// Reseal the stored blob with a 1.1.0-shaped trust state, as a genuine
-    /// 1.1.0 build would after adopting it.
-    private func resealAs110(modes: [String]) {
+    /// Seal the stored blob the way releases up to 1.1.2 did: unlabelled
+    /// scheme, login keychain key, whatever trust state shape that release had.
+    private func sealAsOlderRelease(_ state: [String: Any], with legacyKeys: SuiteKeyStore) {
         let data = defaults.data(forKey: "fiddle.settings.v1")!
-        let state = try! JSONSerialization.data(withJSONObject: ["modes": modes, "bindings": ["startStop": "ctrl+KeyJ"]], options: [.sortedKeys])
-        let key = SymmetricKey(data: defaults.data(forKey: "test.sealKey")!)
-        defaults.set(state, forKey: "fiddle.settings.v1.trust")
-        defaults.set(SettingsSeal.seal(data, state: state, key: key), forKey: "fiddle.settings.v1.seal")
+        let stateData = try! JSONSerialization.data(withJSONObject: state, options: [.sortedKeys])
+        defaults.set(stateData, forKey: "fiddle.settings.v1.trust")
+        defaults.set(SettingsSeal.seal(data, state: stateData, key: legacyKeys.key, scheme: .legacy), forKey: "fiddle.settings.v1.seal")
     }
 
-    func testStateSealedBy110FlagsEverythingOnce() {
-        let keys = SuiteKeyStore(defaults)
-        _ = adoptedStore()
-        resealAs110(modes: ["clicker"])
+    private func assertAdoptedAsOlder(_ store: SettingsStore, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(store.adoption, .olderVersion, file: file, line: line)
+        XCTAssertFalse(store.didRejectTamperedSettings, file: file, line: line)
+        XCTAssertTrue(store.isUnverifiedMacro("m9"), file: file, line: line)
+        XCTAssertTrue(store.isUnverifiedProfile("p9"), file: file, line: line)
+        XCTAssertTrue(store.isRecordingUnverified, file: file, line: line)
+        XCTAssertTrue(store.isUnverifiedModeConfig(.clicker), file: file, line: line)
+        XCTAssertNil(store.trust.bindings, file: file, line: line)
+        XCTAssertFalse(AutomationMode.allCases.contains(where: store.isTrustedForHotkeys), file: file, line: line)
+    }
 
-        let store = SettingsStore(defaults: defaults, keys: keys)
-        XCTAssertEqual(store.adoption, .olderVersion)
-        XCTAssertFalse(store.didRejectTamperedSettings)
-        XCTAssertTrue(store.isUnverifiedMacro("m9"))
-        XCTAssertTrue(store.isUnverifiedProfile("p9"))
-        XCTAssertTrue(store.isRecordingUnverified)
-        XCTAssertNil(store.trust.bindings)                        // 1.1.0 read them back unsealed
-        XCTAssertTrue(store.isTrustedForHotkeys(.clicker))
+    func testStateSealedBy110IsAdopted() {
+        let legacy = SuiteKeyStore(defaults, name: "test.legacyKey")
+        defaults.set(Data(plantedWithSteps.utf8), forKey: "fiddle.settings.v1")
+        sealAsOlderRelease(["modes": ["clicker"], "bindings": ["startStop": "ctrl+KeyJ"]], with: legacy)
 
-        let reloaded = SettingsStore(defaults: defaults, keys: keys)
-        XCTAssertNil(reloaded.adoption)                            // resealed in the tracking form
+        let store = SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults), legacyKeys: legacy)
+        assertAdoptedAsOlder(store)
+        let reloaded = SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults), legacyKeys: legacy)
+        XCTAssertNil(reloaded.adoption)                            // resealed under v2
         XCTAssertTrue(reloaded.isUnverifiedMacro("m9"))
+    }
+
+    // A 1.1.0 state that 1.1.1 or 1.1.2 re-saved has every tracking field,
+    // with nothing flagged and every mode trusted. The scheme, not the shape,
+    // decides: it is still adopted.
+    func testStateResavedBy111Or112IsAdoptedToo() {
+        let legacy = SuiteKeyStore(defaults, name: "test.legacyKey")
+        let current = SuiteKeyStore(defaults)
+        _ = current.key                                            // 1.1.3 has run here before
+        defaults.set(Data(plantedWithSteps.utf8), forKey: "fiddle.settings.v1")
+        sealAsOlderRelease(["modes": AutomationMode.allCases.map(\.rawValue), "bindings": ["startStop": "F6"],
+                            "unverifiedMacros": [], "unverifiedProfiles": [], "unverifiedRecording": false,
+                            "unverifiedMacroSteps": []], with: legacy)
+
+        assertAdoptedAsOlder(SettingsStore(defaults: defaults, keys: current, legacyKeys: legacy))
+    }
+
+    // A state sealed under any key fiddle did not generate (a second key, or
+    // the legacy key with the v2 label) is never treated as fiddle's own.
+    func testV2SealUnderAnotherKeyIsRejected() {
+        let legacy = SuiteKeyStore(defaults, name: "test.legacyKey")
+        let other = SuiteKeyStore(defaults, name: "test.otherKey")
+        SettingsStore(defaults: defaults, keys: other).setMacros([Macro(id: "m9", name: "x", steps: [click11])])
+        _ = SuiteKeyStore(defaults).key
+
+        let store = SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults), legacyKeys: legacy)
+        XCTAssertTrue(store.didRejectTamperedSettings)
+        XCTAssertEqual(store.settings, .default)
+
+        // Signed v2 with the legacy key: neither check passes.
+        let data = defaults.data(forKey: "fiddle.settings.v1.rejected")!
+        defaults.set(data, forKey: "fiddle.settings.v1")
+        let state = try! JSONEncoder().encode(TrustState.full)
+        defaults.set(state, forKey: "fiddle.settings.v1.trust")
+        defaults.set(SettingsSeal.seal(data, state: state, key: legacy.key, scheme: .v2), forKey: "fiddle.settings.v1.seal")
+        XCTAssertTrue(SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults), legacyKeys: legacy).didRejectTamperedSettings)
+    }
+
+    // An earlier 1.1.x ran here (its key exists) but its settings are gone:
+    // the old bundle id's copy is not imported.
+    func testMissingSettingsAfterAnOlderReleaseAreNotReimported() {
+        let legacySuite = "fiddle.test.legacy.\(UUID().uuidString)"
+        let legacyDomain = UserDefaults(suiteName: legacySuite)!
+        defer { legacyDomain.removePersistentDomain(forName: legacySuite) }
+        legacyDomain.set(Data(planted.utf8), forKey: "fiddle.settings.v1")
+        let legacy = SuiteKeyStore(defaults, name: "test.legacyKey")
+        _ = legacy.key
+
+        let store = SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults), legacyKeys: legacy, legacy: legacyDomain)
+        XCTAssertNil(store.adoption)
+        XCTAssertTrue(store.didFindSettingsMissing)
+        XCTAssertEqual(store.settings, .default)
+    }
+
+    // MARK: Mode settings from adopted settings (find_01V41VJL5dfBcaWEBXeFx5en)
+
+    func testAdoptionFlagsInputModeSettingsUntilConfirmed() {
+        let store = adoptedStore()
+        XCTAssertTrue(store.isUnverifiedModeConfig(.clicker))
+        XCTAssertTrue(store.isUnverifiedModeConfig(.keyboard))
+        XCTAssertFalse(store.isUnverifiedModeConfig(.wakeLock))
+        store.confirmModeConfigs([.clicker])
+        let reloaded = SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults))
+        XCTAssertFalse(reloaded.isUnverifiedModeConfig(.clicker))
+        XCTAssertTrue(reloaded.isUnverifiedModeConfig(.keyboard))
+    }
+
+    func testOwnModeSettingsAreNotFlagged() {
+        let store = SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults))
+        XCTAssertFalse(store.isUnverifiedModeConfig(.clicker))
+    }
+
+    func testDescribeStatesEveryClickerValue() {
+        let text = FiddleControllerDescribe.clicker
+        XCTAssertTrue(text.contains("(640, 480)"))
+        XCTAssertTrue(text.contains("right"))
+        XCTAssertTrue(text.contains("every 250 ms"))
+    }
+
+    // MARK: Step bounds and truncated imports (find_01RwvzQy4vN2wu4mKNHi8dPw)
+
+    func testStepNumbersAreClampedOnDecode() throws {
+        let step = try JSONDecoder().decode(MacroStep.self, from: Data(#"{"kind":"wait","ms":100000000000000000,"x":-9000000000}"#.utf8))
+        XCTAssertEqual(step.ms, 86_400_000)
+        XCTAssertEqual(step.x, -1_000_000)
+        let event = try JSONDecoder().decode(RecordedEvent.self, from: Data(#"{"kind":"down","delayMs":9007199254740993,"y":9007199254740993}"#.utf8))
+        XCTAssertEqual(event.delayMs, 86_400_000)
+        XCTAssertEqual(event.y, 1_000_000)
+    }
+
+    func testImportCutShortByTheStepCapIsStillFlagged() {
+        let store = adoptedStore()
+        let imported = RecordedSequence.importedMacroSteps(RecordedSequence.displaySteps(store.settings.recording))
+        let head = Array(imported.prefix(while: { $0.kind == .wait })) + [imported.first { $0.kind != .wait }!]
+        let mine = Macro(id: "mine", name: "mine", steps: [MacroStep(kind: .click, button: .left, clickType: .single, x: 400, y: 300, ms: 0)] + head)
+        store.setMacros(store.settings.macros + [mine])
+        XCTAssertTrue(store.isUnverifiedMacro("mine"))
     }
 
     func testStateSealedByThisVersionLoadsWithoutFlags() {
@@ -765,10 +872,10 @@ final class SettingsSealTests: XCTestCase {
         XCTAssertFalse(reloaded.isUnverifiedMacro("mine"))
     }
 
-    func testTrustStateFrom110IsMarkedUntracked() throws {
-        let old = #"{"bindings":{"startStop":"F6"},"modes":["clicker"]}"#
-        XCTAssertFalse(try JSONDecoder().decode(TrustState.self, from: Data(old.utf8)).tracksItems)
-        let current = try JSONEncoder().encode(TrustState.none)
-        XCTAssertTrue(try JSONDecoder().decode(TrustState.self, from: current).tracksItems)
-    }
+}
+
+/// A fixed clicker configuration rendered by the controller's describer.
+@MainActor
+enum FiddleControllerDescribe {
+    static let clicker = FiddleController.describe(.clicker(ClickerConfig(intervalMs: 250, button: .right, clickType: .single, repeat: .until, times: 1, position: .fixed, x: 640, y: 480)))
 }

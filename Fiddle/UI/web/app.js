@@ -941,6 +941,10 @@
   // The button only SENDS intent. The glow + LED follow the engine's status event.
   btn.onclick=()=>{
     if(state.running){ send({type:'stop'}); return; }
+    // Home, Hotkeys, More, Profiles and Activity Log show no mode's settings,
+    // so the orb opens the Auto Clicker instead of starting it unseen.
+    const isModeView={clicker:1, jiggler:1, wakelock:1, antiafk:1, recorder:1, sequencer:1, macro:1}[state.cat];
+    if(state.surface!=='menubar' && state.prefs.interfaceMode!=='simple' && !isModeView){ selectCat('clicker', true); return; }
     const m=currentMode();
     const cfg=currentConfig(m);
     // Simple mode and the popover have no position controls and promise

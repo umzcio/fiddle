@@ -4,12 +4,19 @@
 //
 //  Signs the persisted settings so another process cannot plant automation
 //  for fiddle to replay under its Accessibility grant. The UserDefaults domain
-//  is writable by any same-user process (fiddle is not sandboxed); the signing
-//  key lives in the login Keychain (found by path, never through the search
-//  list), where the partition list keeps items that other programs create
-//  unreadable to fiddle and fiddle's item unreadable to them. Another program
-//  CAN delete the item silently, so a missing key never restores trust:
-//  SettingsStore adopts the blob untrusted (see TrustState).
+//  is writable by any same-user process (fiddle is not sandboxed).
+//
+//  Release builds keep the signing key in the data protection keychain under
+//  fiddle's own access group, which macOS enforces against fiddle's code
+//  signature: no other program can read, replace or delete it, whatever files
+//  it writes in the user's home. Seals are made under a labelled scheme that
+//  releases up to 1.1.2 cannot produce.
+//
+//  Up to 1.1.2 the key lived in the login keychain, which a same-user process
+//  can swap for a keychain file of its own, and any of those releases could be
+//  run to seal planted settings with it. A seal under that legacy scheme
+//  therefore never grants trust: SettingsStore adopts it untrusted (see
+//  TrustState), like settings with no seal at all.
 //
 
 import CryptoKit
@@ -25,6 +32,10 @@ enum SettingsKeyLookup {
     case unavailable
 }
 
+extension SettingsKeyLookup {
+    var isMissing: Bool { if case .missing = self { return true } else { return false } }
+}
+
 protocol SettingsKeyStore {
     func loadKey() -> SettingsKeyLookup
     /// Create and store a fresh key, or nil if it could not be stored.
@@ -32,20 +43,32 @@ protocol SettingsKeyStore {
 }
 
 enum SettingsSeal {
-    /// HMAC over the hotkey trust state plus the encoded settings, so neither
-    /// can be changed independently of the other. The state is length-prefixed
-    /// so no split of the same bytes verifies as a different pair.
-    static func seal(_ data: Data, state: Data, key: SymmetricKey) -> Data {
-        Data(HMAC<SHA256>.authenticationCode(for: message(data, state: state), using: key))
+    enum Scheme {
+        /// 1.0.10 through 1.1.2: no label. Only ever read, to say where
+        /// adopted settings came from.
+        case legacy
+        /// 1.1.3 and later: the message starts with a label older releases
+        /// never write, so none of them can produce a v2 seal.
+        case v2
     }
 
-    static func verify(_ data: Data, state: Data, seal: Data, key: SymmetricKey) -> Bool {
-        HMAC<SHA256>.isValidAuthenticationCode(seal, authenticating: message(data, state: state), using: key)
+    /// HMAC over the trust state plus the encoded settings, so neither can be
+    /// changed independently of the other. The state is length-prefixed so no
+    /// split of the same bytes verifies as a different pair.
+    static func seal(_ data: Data, state: Data, key: SymmetricKey, scheme: Scheme = .v2) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: message(data, state: state, scheme: scheme), using: key))
     }
 
-    private static func message(_ data: Data, state: Data) -> Data {
+    static func verify(_ data: Data, state: Data, seal: Data, key: SymmetricKey, scheme: Scheme = .v2) -> Bool {
+        HMAC<SHA256>.isValidAuthenticationCode(seal, authenticating: message(data, state: state, scheme: scheme), using: key)
+    }
+
+    private static let v2Label = Data("fiddle-seal-v2\u{0}".utf8)
+
+    private static func message(_ data: Data, state: Data, scheme: Scheme) -> Data {
+        var m = scheme == .v2 ? v2Label : Data()
         var length = UInt32(state.count).bigEndian
-        var m = Data(bytes: &length, count: 4)
+        m.append(Data(bytes: &length, count: 4))
         m.append(state)
         m.append(data)
         return m
@@ -72,11 +95,10 @@ struct TrustState: Codable, Equatable {
     /// Digests of the steps of unverified macros, so the flag follows content
     /// that is duplicated or saved again under another id.
     var unverifiedMacroSteps: [String] = []
-    /// False for a state written by fiddle 1.1.0, which did not track
-    /// unverified items (and so cannot write these fields). Such a state says
-    /// nothing about where the saved automation came from. Not encoded: the
-    /// presence of the fields above is the marker.
-    var tracksItems = true
+    /// Modes whose stored configuration arrived in adopted settings and has
+    /// not been shown to and accepted by the user (raw `AutomationMode`
+    /// values). fiddle shows the values and asks before such a mode runs.
+    var unverifiedModes: [String] = []
 
     static let full = TrustState(modes: AutomationMode.allCases.map(\.rawValue), bindings: nil)
     static let none = TrustState(modes: [], bindings: nil)
@@ -86,14 +108,15 @@ struct TrustState: Codable, Equatable {
         self.bindings = bindings
     }
 
-    private enum CodingKeys: String, CodingKey { case modes, bindings, unverifiedMacros, unverifiedProfiles, unverifiedRecording, unverifiedMacroSteps }
+    private enum CodingKeys: String, CodingKey { case modes, bindings, unverifiedMacros, unverifiedProfiles, unverifiedRecording, unverifiedMacroSteps, unverifiedModes }
 
-    // 1.1.0 sealed only `modes` and `bindings`; 1.1.1 had no step digests.
+    // Only v2 seals are trusted, and 1.1.3 writes every field; the defaults
+    // here just keep decoding total.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         modes = try c.decode([String].self, forKey: .modes)
         bindings = try c.decodeIfPresent([String: String].self, forKey: .bindings)
-        tracksItems = c.contains(.unverifiedMacros)
+        unverifiedModes = try c.decodeIfPresent([String].self, forKey: .unverifiedModes) ?? []
         unverifiedMacroSteps = try c.decodeIfPresent([String].self, forKey: .unverifiedMacroSteps) ?? []
         unverifiedMacros = try c.decodeIfPresent([String].self, forKey: .unverifiedMacros) ?? []
         unverifiedProfiles = try c.decodeIfPresent([String].self, forKey: .unverifiedProfiles) ?? []
@@ -112,7 +135,59 @@ final class EphemeralSettingsKey: SettingsKeyStore {
     }
 }
 
-struct KeychainSettingsKey: SettingsKeyStore {
+/// The release key store: fiddle's own data protection keychain access group.
+/// macOS lets only programs signed by fiddle's team, with the entitlement
+/// for this group (granted by fiddle's provisioning profile), read, write or
+/// delete items in it. Items are this-device-only and never synchronized.
+struct DataProtectionSettingsKey: SettingsKeyStore {
+    static let accessGroup = "V2P99VF75Q.com.zapps.fiddle"
+    private let service: String
+    private let account = "hmac-sha256"
+
+    init(service: String = "com.zapps.fiddle.settings-seal.v2") { self.service = service }
+
+    private var query: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecUseDataProtectionKeychain as String: true,
+            kSecAttrAccessGroup as String: Self.accessGroup,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: false,
+        ]
+    }
+
+    func loadKey() -> SettingsKeyLookup {
+        var q = query
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        switch SecItemCopyMatching(q as CFDictionary, &result) {
+        case errSecSuccess:
+            guard let data = result as? Data, data.count == 32 else { return .unavailable }
+            return .found(SymmetricKey(data: data))
+        case errSecItemNotFound:
+            return .missing
+        default:
+            return .unavailable   // includes a locked keychain or a missing entitlement
+        }
+    }
+
+    func createKey() -> SymmetricKey? {
+        let key = SymmetricKey(size: .bits256)
+        var attributes = query
+        attributes[kSecAttrLabel as String] = "fiddle settings seal"
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        attributes[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
+        return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess ? key : nil
+    }
+}
+
+/// The login keychain item releases up to 1.1.2 used. Release builds only read
+/// it, to recognize settings those releases sealed (which are then adopted,
+/// never trusted). Debug builds, which carry no keychain entitlement, also
+/// use it as their key store.
+struct LoginKeychainSettingsKey: SettingsKeyStore {
     private let service: String
     private let account: String
 

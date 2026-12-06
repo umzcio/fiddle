@@ -18,6 +18,7 @@ rm -rf "$ARCHIVE"
 xcodebuild -scheme "$APP_NAME" -configuration Release \
     -archivePath "$ARCHIVE" \
     -clonedSourcePackagesDirPath "$ROOT/build/SourcePackages" \
+    -allowProvisioningUpdates \
     archive
 
 echo "==> Exporting Developer ID app"
@@ -25,7 +26,8 @@ rm -rf "$EXPORT_DIR"
 xcodebuild -exportArchive \
     -archivePath "$ARCHIVE" \
     -exportPath "$EXPORT_DIR" \
-    -exportOptionsPlist "$ROOT/scripts/ExportOptions.plist"
+    -exportOptionsPlist "$ROOT/scripts/ExportOptions.plist" \
+    -allowProvisioningUpdates
 
 [ -d "$EXPORT_DIR/$APP_NAME.app" ] || { echo "error: export produced no $APP_NAME.app"; exit 1; }
 rm -rf "$APP_DIR"

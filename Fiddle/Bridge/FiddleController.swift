@@ -154,11 +154,11 @@ final class FiddleController {
         }
         switch store.adoption {
         case .inherited:
-            notices.append("Your settings were brought over from the previous version of fiddle. fiddle will ask before playing a macro, recording, or profile it brought over, and each mode must be started once from the fiddle window before a hotkey can start it.")
+            notices.append("Your settings were brought over from the previous version of fiddle. fiddle will show and ask once before running each macro, recording, profile, and mode setting it brought over, and each mode must be started once from the fiddle window before a hotkey can start it.")
         case .unverified:
-            notices.append("fiddle could not verify its saved settings, so another program may have changed them. fiddle will ask before playing any saved macro, recording, or profile, and each mode must be started once from the fiddle window before a hotkey can start it.")
+            notices.append("fiddle could not verify its saved settings, so another program may have changed them. fiddle will show and ask once before running each saved macro, recording, profile, and mode setting, and each mode must be started once from the fiddle window before a hotkey can start it.")
         case .olderVersion:
-            notices.append("These settings were last saved by fiddle 1.1.0, which did not keep track of where each macro, recording, and profile came from. fiddle will ask once before playing or applying each of them.")
+            notices.append("These settings were saved by an earlier version of fiddle, whose seal another program could reproduce. fiddle will show and ask once before running each saved macro, recording, profile, and mode setting, and each mode must be started once from the fiddle window before a hotkey can start it.")
         case nil: break
         }
         if !hotkeys.resetActions.isEmpty {
@@ -226,8 +226,37 @@ final class FiddleController {
             return ("Play unverified recording?",
                     "This recording came from settings fiddle could not verify, so another program may have planted or changed it. Check its steps in the Click Recorder before playing it.",
                     { [store] in store.confirmRecording() })
+        case (_, _) where store.isUnverifiedModeConfig(mode):
+            // Some surfaces show only part of a mode's settings, so the alert
+            // states every value this start would use.
+            return ("Start \(Self.modeLabel(mode)) with these settings?",
+                    "These settings came from settings fiddle could not verify, so another program may have changed them:\n\n\(Self.describe(config))",
+                    { [store] in store.confirmModeConfigs([mode]) })
         default:
             return nil
+        }
+    }
+
+    /// Every input-relevant value of a mode's configuration, in plain words.
+    static func describe(_ config: Config) -> String {
+        func every(_ ms: Int) -> String {
+            ms % 1000 == 0 ? "every \(ms / 1000) s" : "every \(ms) ms"
+        }
+        func runs(_ mode: RepeatMode, _ times: Int) -> String {
+            mode == .times ? "\(times) times" : "until stopped"
+        }
+        switch config {
+        case .clicker(let c):
+            let place = c.position == .fixed ? "at screen point (\(c.x), \(c.y))" : "wherever the cursor is"
+            return "\(c.clickType == .double ? "Double-click" : "Click") the \(c.button.rawValue) mouse button \(every(c.intervalMs)) \(place), \(runs(c.repeat, c.times))."
+        case .keyboard(let k):
+            return "Press \(k.combo) \(every(k.intervalMs)), \(runs(k.repeat, k.times))."
+        case .jiggler(let j):
+            return "Move the cursor \(j.distancePx) px every \(j.intervalSec) s (\(j.mode == .zen ? "and back" : "without moving it back"))\(j.idleOnly ? ", only while you are idle" : "")."
+        case .antiAFK(let a):
+            return "Nudge the cursor \(a.distancePx) px every \(a.intervalSec) s."
+        case .wakeLock, .recorder, .macro:
+            return ""
         }
     }
 
@@ -865,8 +894,10 @@ final class FiddleController {
             if startupNoticesPending { return }
         }
         if store.isUnverifiedProfile(id) {
+            let values = [Config.clicker(p.clicker), .keyboard(p.keyboard), .jiggler(p.jiggler), .antiAFK(p.antiAFK)]
+                .map { "\u{2022} " + Self.describe($0) }.joined(separator: "\n")
             guard alert(title: "Apply unverified profile?",
-                        text: "\u{201C}\(p.name)\u{201D} came from settings fiddle could not verify, so another program may have planted or changed it. Applying it replaces your Auto Clicker, Jiggler, Wake Lock, Anti-AFK, and Auto Presser settings.",
+                        text: "\u{201C}\(p.name)\u{201D} came from settings fiddle could not verify, so another program may have planted or changed it. Applying it sets:\n\n\(values)",
                         confirm: "Apply") else { return }
             store.confirmProfile(id)
         }
@@ -892,6 +923,8 @@ final class FiddleController {
         if status == .running, ![.recorder, .macro].contains(lastMode) {
             start(mode: lastMode, config: config(for: lastMode))
         }
+        // The user applied (and, if it was unverified, reviewed) this profile.
+        store.confirmModeConfigs([.clicker, .keyboard, .jiggler, .antiAFK])
         logActivity("Applied profile \(p.name)")
     }
 

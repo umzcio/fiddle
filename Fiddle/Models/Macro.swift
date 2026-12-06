@@ -54,10 +54,20 @@ extension MacroStep {
         kind      = try c.decodeIfPresent(MacroStepKind.self, forKey: .kind)      ?? .click
         button    = try c.decodeIfPresent(MouseButton.self,   forKey: .button)    ?? .left
         clickType = try c.decodeIfPresent(ClickType.self,     forKey: .clickType) ?? .single
-        x         = try c.decodeIfPresent(Int.self,           forKey: .x)         ?? 0
-        y         = try c.decodeIfPresent(Int.self,           forKey: .y)         ?? 0
-        ms        = try c.decodeIfPresent(Int.self,           forKey: .ms)        ?? 0
+        x         = StepBounds.coordinate(try c.decodeIfPresent(Int.self, forKey: .x) ?? 0)
+        y         = StepBounds.coordinate(try c.decodeIfPresent(Int.self, forKey: .y) ?? 0)
+        ms        = StepBounds.delay(try c.decodeIfPresent(Int.self,      forKey: .ms) ?? 0)
     }
+}
+
+/// Ranges every stored or bridged step field is clamped to on decode. Values
+/// outside them mean nothing to the engines, and they keep each number exact
+/// as a JavaScript double, so the page and the native side always agree on a
+/// step (the unverified-recording check compares them).
+enum StepBounds {
+    static func coordinate(_ v: Int) -> Int { min(max(v, -1_000_000), 1_000_000) }
+    /// At most a day.
+    static func delay(_ v: Int) -> Int { min(max(v, 0), 86_400_000) }
 }
 
 extension Macro {

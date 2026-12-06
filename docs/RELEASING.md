@@ -2,7 +2,8 @@
 
 ## Prerequisites
 
-- The Release signing config is set in the Xcode project (Developer ID, Team V2P99VF75Q, hardened runtime). The scripts refuse any other team's signature.
+- The Release signing config is set in the Xcode project (automatic signing, Team V2P99VF75Q, hardened runtime, `Fiddle/Release.entitlements`). The scripts refuse any other team's signature.
+- Xcode is signed in to the V2P99VF75Q developer account (Xcode > Settings > Accounts). The Release build carries the `keychain-access-groups` entitlement for the settings seal key, which needs a Developer ID provisioning profile; `scripts/build-app.sh` passes `-allowProvisioningUpdates`, so Xcode creates or renews "Mac Team Direct Provisioning Profile: com.zapps.fiddle" itself and embeds it.
 - The `notary` notarytool keychain profile exists (`xcrun notarytool store-credentials notary`; override the name with `NOTARY_PROFILE`). Never put notary keys or passwords in the repo.
 - `gh` is authenticated for the `umzcio/fiddle` repo.
 
