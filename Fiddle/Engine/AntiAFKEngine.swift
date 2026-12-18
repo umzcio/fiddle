@@ -17,6 +17,9 @@ final class AntiAFKEngine {
     private var timer: DispatchSourceTimer?
     private var config: AntiAFKConfig?
     private var direction = 1
+    /// Set by start() and cleared by stop(); the bridge reads it to know which
+    /// mode is actually running.
+    private(set) var active = false
 
     init(mover: CursorMoving = CGCursorMover()) {
         self.mover = mover
@@ -24,6 +27,7 @@ final class AntiAFKEngine {
 
     func start(config: AntiAFKConfig) {
         stop()
+        active = true
         queue.sync {
             self.config = config
             self.direction = 1
@@ -44,6 +48,7 @@ final class AntiAFKEngine {
         timer = nil
         queue.sync { self.config = nil }
         power.release()
+        active = false
     }
 
     /// Runs on `queue`.

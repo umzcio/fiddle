@@ -368,6 +368,18 @@ final class FiddleController {
         antiAFKEngine.stop(); playbackEngine.stop(); keyEngine.stop()
     }
 
+    /// The mode actually running right now, not the one last shown in the UI
+    /// (`lastMode`, which follows the last view opened). Nil when no engine is
+    /// running.
+    private var activeMode: AutomationMode? {
+        if clickEngine.isRunning { return .clicker }
+        if jiggleEngine.active { return .jiggler }
+        if wakeLockEngine.isActive { return .wakeLock }
+        if antiAFKEngine.active { return .antiAFK }
+        if keyEngine.isRunning { return .keyboard }
+        if playbackEngine.isRunning { return lastMode == .macro ? .macro : .recorder }
+        return nil
+    }
     /// Update the last-used mode and persist it so both surfaces reopen on it.
     private func setLastMode(_ mode: AutomationMode) {
         lastMode = mode
@@ -917,14 +929,21 @@ final class FiddleController {
         broadcast(.config(mode: .keyboard, config: .keyboard(p.keyboard)))
         broadcast(prefsEvent())
         // A running engine snapshotted its config at start() and never sees the
-        // store update above. Restart the active mode so the run actually uses
+        // store update above. Restart the running mode so the run actually uses
         // the profile the user just applied. Recorder and macro runs do not take
-        // profile values, so they keep running untouched.
-        if status == .running, ![.recorder, .macro].contains(lastMode) {
-            start(mode: lastMode, config: config(for: lastMode))
+        // profile values, so they keep running untouched. The restart goes
+        // through unverifiedItem like any other start, so settings the user has
+        // not confirmed still get their prompt even inside a profile apply.
+        if status == .running, let mode = activeMode, ![.recorder, .macro].contains(mode) {
+            if let item = unverifiedItem(mode: mode, config: config(for: mode)) {
+                guard alert(title: item.title, text: item.text, confirm: "Start") else { return }
+                item.confirm()
+            }
+            start(mode: mode, config: config(for: mode))
         }
-        // The user applied (and, if it was unverified, reviewed) this profile.
-        store.confirmModeConfigs([.clicker, .keyboard, .jiggler, .antiAFK])
+        // Only values the user actually saw and accepted count as reviewed. The
+        // prompt above, the unverified-profile alert, or an earlier start covers
+        // what this apply set; anything still unverified stays flagged.
         logActivity("Applied profile \(p.name)")
     }
 

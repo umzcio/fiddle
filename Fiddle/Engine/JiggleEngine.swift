@@ -81,6 +81,9 @@ final class JiggleEngine {
     /// Run identity (accessed on `queue`): a zen restore queued by one run
     /// must not fire into a run that replaced it within the 40ms window.
     private var runGeneration: UInt64 = 0
+    /// Set by start() and cleared by stop(); the bridge reads it to know which
+    /// mode is actually running.
+    private(set) var active = false
 
     init(mover: CursorMoving = CGCursorMover()) {
         self.mover = mover
@@ -88,6 +91,7 @@ final class JiggleEngine {
 
     func start(config: JigglerConfig) {
         stop()
+        active = true
         let interval = max(1, config.intervalSec)
         queue.sync {
             self.config = config
@@ -111,6 +115,7 @@ final class JiggleEngine {
         timer = nil
         queue.sync { self.config = nil }
         power.release()
+        active = false
     }
 
     /// Runs on `queue`.

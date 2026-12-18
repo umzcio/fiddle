@@ -458,8 +458,23 @@ final class SettingsStore {
 
     func setKeyboard(_ config: KeyboardConfig) { settings.keyboard = config; save() }
     /// Flagged profile ids stay flagged even while absent (delete, then undo).
+    /// A profile captured while any input mode's configuration is still
+    /// unverified is itself unverified: it carries those settings under an id
+    /// no flag refers to, so applying it goes through the same
+    /// describe-and-ask prompt the adopted settings would have. A profile the
+    /// user already confirmed and has not touched since is not flagged again.
+    /// Confirming the modes (a prompt that shows the values) does not confirm
+    /// the profile itself: applying it still describes what it would set.
     func setProfiles(_ profiles: [Profile]) {
+        let previous = settings.profiles
         settings.profiles = profiles
+        let modesUnverified = Self.modesWithInputConfigs.contains { trust.unverifiedModes.contains($0.rawValue) }
+        if modesUnverified {
+            for p in profiles where !trust.unverifiedProfiles.contains(p.id) {
+                // New, or content the user changed since it was confirmed.
+                if !previous.contains(p) { trust.unverifiedProfiles.append(p.id) }
+            }
+        }
         save()
     }
 

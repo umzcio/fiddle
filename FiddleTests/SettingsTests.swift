@@ -690,6 +690,57 @@ final class SettingsSealTests: XCTestCase {
         return SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults))
     }
 
+    // find_01NW44joLxd2G41TSTVEn2G8: a profile captured from settings nobody
+    // vouches for must itself be unverified, or applying it counts as review
+    // the user never gave.
+    func testProfileCapturedFromUnverifiedModesIsFlagged() {
+        let store = adoptedStore()
+        let captured = Profile(id: "p1", name: "captured",
+                               clicker: store.settings.clicker,
+                               jiggler: store.settings.jiggler,
+                               wakeLock: store.settings.wakeLock,
+                               antiAFK: store.settings.antiAFK,
+                               keyboard: store.settings.keyboard,
+                               device: "mouse")
+        XCTAssertTrue(store.isUnverifiedModeConfig(.clicker))
+        store.setProfiles([captured])
+        XCTAssertTrue(store.isUnverifiedProfile("p1"))
+        XCTAssertTrue(SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults)).isUnverifiedProfile("p1"))
+    }
+
+    // A profile saved while every mode is already confirmed counts as
+    // user-authored, like the settings it snapshots.
+    func testProfileCapturedAfterConfirmationIsNotFlagged() {
+        let store = adoptedStore()
+        store.confirmModeConfigs([.clicker, .keyboard, .jiggler, .antiAFK])
+        let captured = Profile(id: "p1", name: "captured",
+                               clicker: store.settings.clicker,
+                               jiggler: store.settings.jiggler,
+                               wakeLock: store.settings.wakeLock,
+                               antiAFK: store.settings.antiAFK,
+                               keyboard: store.settings.keyboard,
+                               device: "mouse")
+        store.setProfiles([captured])
+        XCTAssertFalse(store.isUnverifiedProfile("p1"))
+    }
+
+    // Saving the same confirmed profiles again (delete, then undo) must not
+    // flag them again: the flag follows content that changed, not the write.
+    func testResavingUnchangedProfilesDoesNotFlagThem() {
+        let store = adoptedStore()
+        let captured = Profile(id: "p1", name: "captured",
+                               clicker: store.settings.clicker,
+                               jiggler: store.settings.jiggler,
+                               wakeLock: store.settings.wakeLock,
+                               antiAFK: store.settings.antiAFK,
+                               keyboard: store.settings.keyboard,
+                               device: "mouse")
+        store.setProfiles([captured])
+        store.confirmProfile("p1")
+        store.setProfiles([captured])
+        XCTAssertFalse(store.isUnverifiedProfile("p1"))
+    }
+
     func testDeleteThenUndoKeepsTheFlag() {
         let store = adoptedStore()
         let macro = store.settings.macros[0], profile = store.settings.profiles[0]
