@@ -836,31 +836,47 @@ final class SettingsSealTests: XCTestCase {
         XCTAssertFalse(AutomationMode.allCases.contains(where: store.isTrustedForHotkeys), file: file, line: line)
     }
 
-    func testStateSealedBy110IsAdopted() {
-        let legacy = SuiteKeyStore(defaults, name: "test.legacyKey")
-        defaults.set(Data(plantedWithSteps.utf8), forKey: "fiddle.settings.v1")
-        sealAsOlderRelease(["modes": ["clicker"], "bindings": ["startStop": "ctrl+KeyJ"]], with: legacy)
+    // The update from 1.1.0, or from 1.1.1 or 1.1.2, whose state has every
+    // tracking field with nothing flagged. The scheme, not the shape, decides.
+    func testStateSealedByAnOlderReleaseIsAdoptedOnTheUpdate() {
+        let states: [[String: Any]] = [
+            ["modes": ["clicker"], "bindings": ["startStop": "ctrl+KeyJ"]],
+            ["modes": AutomationMode.allCases.map(\.rawValue), "bindings": ["startStop": "F6"],
+             "unverifiedMacros": [], "unverifiedProfiles": [], "unverifiedRecording": false, "unverifiedMacroSteps": []],
+        ]
+        for state in states {
+            defaults.removePersistentDomain(forName: suite)
+            let legacy = SuiteKeyStore(defaults, name: "test.legacyKey")
+            defaults.set(Data(plantedWithSteps.utf8), forKey: "fiddle.settings.v1")
+            sealAsOlderRelease(state, with: legacy)
 
-        let store = SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults), legacyKeys: legacy)
-        assertAdoptedAsOlder(store)
-        let reloaded = SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults), legacyKeys: legacy)
-        XCTAssertNil(reloaded.adoption)                            // resealed under v2
-        XCTAssertTrue(reloaded.isUnverifiedMacro("m9"))
+            let store = SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults), legacyKeys: legacy)
+            assertAdoptedAsOlder(store)
+            let reloaded = SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults), legacyKeys: legacy)
+            XCTAssertNil(reloaded.adoption)                        // resealed under v2
+            XCTAssertFalse(reloaded.didRejectTamperedSettings)
+            XCTAssertTrue(reloaded.isUnverifiedMacro("m9"))
+        }
     }
 
-    // A 1.1.0 state that 1.1.1 or 1.1.2 re-saved has every tracking field,
-    // with nothing flagged and every mode trusted. The scheme, not the shape,
-    // decides: it is still adopted.
-    func testStateResavedBy111Or112IsAdoptedToo() {
+    // Once 1.1.3 or later has run here, its key exists and every save carries a
+    // v2 seal. An older one can then only come from outside: another program, or
+    // an old release run in between, which any program could have done.
+    func testAnOlderSealIsRejectedOnceThisReleaseHasRun() {
         let legacy = SuiteKeyStore(defaults, name: "test.legacyKey")
         let current = SuiteKeyStore(defaults)
-        _ = current.key                                            // 1.1.3 has run here before
+        SettingsStore(defaults: defaults, keys: current, legacyKeys: legacy).setPref("skin", .string("cobalt"))
         defaults.set(Data(plantedWithSteps.utf8), forKey: "fiddle.settings.v1")
         sealAsOlderRelease(["modes": AutomationMode.allCases.map(\.rawValue), "bindings": ["startStop": "F6"],
                             "unverifiedMacros": [], "unverifiedProfiles": [], "unverifiedRecording": false,
                             "unverifiedMacroSteps": []], with: legacy)
 
-        assertAdoptedAsOlder(SettingsStore(defaults: defaults, keys: current, legacyKeys: legacy))
+        let store = SettingsStore(defaults: defaults, keys: current, legacyKeys: legacy)
+        XCTAssertTrue(store.didRejectTamperedSettings)
+        XCTAssertNil(store.adoption)
+        XCTAssertEqual(store.settings, .default)
+        XCTAssertNil(store.trust.bindings)
+        XCTAssertEqual(defaults.data(forKey: "fiddle.settings.v1.rejected"), Data(plantedWithSteps.utf8), "kept, not lost")
     }
 
     // A state sealed under any key fiddle did not generate (a second key, or

@@ -15,8 +15,9 @@
 //  Up to 1.1.2 the key lived in the login keychain, which a same-user process
 //  can swap for a keychain file of its own, and any of those releases could be
 //  run to seal planted settings with it. A seal under that legacy scheme
-//  therefore never grants trust: SettingsStore adopts it untrusted (see
-//  TrustState), like settings with no seal at all.
+//  therefore never grants trust. On the update from such a release SettingsStore
+//  adopts the settings untrusted (see TrustState), like settings with no seal at
+//  all; once this release has a key of its own, it rejects them.
 //
 
 import CryptoKit
@@ -184,9 +185,9 @@ struct DataProtectionSettingsKey: SettingsKeyStore {
 }
 
 /// The login keychain item releases up to 1.1.2 used. Release builds only read
-/// it, to recognize settings those releases sealed (which are then adopted,
-/// never trusted). Debug builds, which carry no keychain entitlement, also
-/// use it as their key store.
+/// it, on the update from one of those releases (whose settings are adopted,
+/// never trusted). Debug builds, which carry no keychain entitlement, also use
+/// it as their key store.
 struct LoginKeychainSettingsKey: SettingsKeyStore {
     private let service: String
     private let account: String

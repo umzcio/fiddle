@@ -138,7 +138,8 @@ final class SettingsStore {
         case unverified
         /// Sealed by a release up to 1.1.2 under the legacy scheme, which any
         /// of those releases (or a swapped login keychain) can produce, so the
-        /// seal says nothing about where the settings came from.
+        /// seal says nothing about where the settings came from. Only on the
+        /// update from such a release: afterwards they are rejected.
         case olderVersion
     }
 
@@ -198,8 +199,8 @@ final class SettingsStore {
 
     /// - Parameters:
     ///   - keys: where the current (v2) seal key lives.
-    ///   - legacyKeys: the key releases up to 1.1.2 sealed with, read only to
-    ///     recognize their settings, which are adopted and never trusted.
+    ///   - legacyKeys: the key releases up to 1.1.2 sealed with, read only on
+    ///     the update from one, whose settings are adopted and never trusted.
     ///   - legacy: the defaults suite of fiddle's pre-1.1.0 bundle id.
     init(defaults: UserDefaults, keys: SettingsKeyStore, legacyKeys: SettingsKeyStore? = nil,
          legacy: UserDefaults? = nil, isScratch: Bool = false) {
@@ -209,12 +210,6 @@ final class SettingsStore {
         let own = defaults.data(forKey: Self.key)
         let state = defaults.data(forKey: Self.trustKey) ?? Data()
         let seal = defaults.data(forKey: Self.sealKey)
-        let legacyLookup = legacyKeys?.loadKey()
-        /// Whether `own` carries a legacy-scheme seal under the legacy key.
-        func sealedByOlderRelease(_ own: Data) -> Bool {
-            guard case .found(let legacyKey)? = legacyLookup, let seal else { return false }
-            return SettingsSeal.verify(own, state: state, seal: seal, key: legacyKey, scheme: .legacy)
-        }
 
         switch keys.loadKey() {
         case .found(let key):
@@ -225,12 +220,10 @@ final class SettingsStore {
                    let stored = try? JSONDecoder().decode(TrustState.self, from: state) {
                     settings = decode(own)
                     trust = stored
-                } else if sealedByOlderRelease(own) {
-                    // An older release, or a swapped login keychain, sealed
-                    // these; adopt them like unsealed settings and reseal.
-                    adopt(own, as: .olderVersion)
-                    save()
                 } else {
+                    // Also when an older release sealed them. This one has run
+                    // here, so they are no update, and any program can run or
+                    // imitate an older release.
                     // Defaults hold no planted target, so full trust is safe;
                     // the nil bindings make launch reset the hotkeys too.
                     log.error("settings seal did not verify; discarding the stored blob")
@@ -247,8 +240,13 @@ final class SettingsStore {
             }
         case .missing:
             sealingKey = keys.createKey()
+            let legacyLookup = legacyKeys?.loadKey()
             if let own {
-                adopt(own, as: sealedByOlderRelease(own) ? .olderVersion : .unverified)
+                var isUpdate = false
+                if case .found(let legacyKey)? = legacyLookup, let seal {
+                    isUpdate = SettingsSeal.verify(own, state: state, seal: seal, key: legacyKey, scheme: .legacy)
+                }
+                adopt(own, as: isUpdate ? .olderVersion : .unverified)
             } else if legacyLookup == nil || legacyLookup?.isMissing == true,
                       let inherited = legacy?.data(forKey: Self.key) {
                 adopt(inherited, as: .inherited)

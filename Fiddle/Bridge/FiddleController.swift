@@ -187,7 +187,7 @@ final class FiddleController {
             notices.append("Saved settings could not be read and were reset to defaults. The unreadable data is kept under the fiddle.settings.v1.backup defaults key.")
         }
         if store.didRejectTamperedSettings {
-            notices.append("Saved settings were changed outside fiddle, so they were not loaded and defaults are in use. The changed data is kept under the fiddle.settings.v1.rejected defaults key.")
+            notices.append("Saved settings were changed outside this version of fiddle (by another program, or by fiddle 1.1.2 or older), so they were not loaded and defaults are in use. The changed data is kept under the fiddle.settings.v1.rejected defaults key.")
         }
         if store.didFindSettingsMissing {
             notices.append("fiddle's saved settings were missing, so defaults are in use.")
