@@ -78,7 +78,7 @@ final class HotkeyComboTests: XCTestCase {
     }
 
     func testRoundTrip() {
-        for token in ["F6", "F7", "ctrl+opt+KeyP", "cmd+Escape", "shift+KeyA", "Digit9"] {
+        for token in ["ctrl+opt+KeyP", "cmd+Escape", "shift+KeyA"] + HotkeyCombo.codeToKey.keys {
             guard let shortcut = HotkeyCombo.parse(token) else {
                 return XCTFail("failed to parse \(token)")
             }

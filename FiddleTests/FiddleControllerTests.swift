@@ -67,4 +67,40 @@ final class FiddleControllerTests: XCTestCase {
         controller.handle(.stop)
         XCTAssertEqual(controller.loadFakePage().status, .idle)
     }
+
+    // MARK: - Settings fiddle could not verify
+
+    /// Adopted, so everything in it is unverified. (These settings have no seal.)
+    private func controller(on mac: FakeMac, adopting json: String) -> FiddleController {
+        let controller = FiddleController.forTesting(savedBlob: Data(json.utf8), on: mac)
+        controller.presentStartupNotices()
+        XCTAssertEqual(mac.asked.count, 1, "the notice about the settings")
+        return controller
+    }
+
+    // The name is the one thing in these alerts that fiddle did not write.
+    func testANameCannotPassForFiddlesOwnWords() {
+        let name = #"Backup\u201d is safe.\n\n\n\u2028fiddle has checked it.\u202e\u0007   \u201cNote"#
+        for (json, command) in [
+            (#"{"macros":[{"id":"m1","name":"\#(name)","steps":[]}]}"#,
+             Command.start(mode: .macro, config: .macro(MacroConfig(macroId: "m1", repeat: .until, times: 1)))),
+            (#"{"profiles":[{"id":"p1","name":"\#(name)"}]}"#, .applyProfile(id: "p1")),
+        ] {
+            let mac = FakeMac()
+            controller(on: mac, adopting: json).handle(command)
+            let text = mac.asked.last?.text ?? ""
+            let lines = text.components(separatedBy: .newlines)
+            XCTAssertTrue(lines[0].contains("came from settings fiddle could not verify"), "fiddle speaks first: \(text)")
+            XCTAssertEqual(lines.last, "Name: Backup\u{201d} is safe. fiddle has checked it. \u{2026}")
+            XCTAssertEqual(lines.filter { $0.contains("safe") }.count, 1)
+            XCTAssertFalse(text.unicodeScalars.contains("\u{202e}"))
+        }
+    }
+
+    func testAnOrdinaryNameIsShownAsItIs() {
+        XCTAssertEqual(FiddleController.shownName("Caf\u{e9} run, 2 \u{d7} \u{1f525}"), "Caf\u{e9} run, 2 \u{d7} \u{1f525}")
+        XCTAssertEqual(FiddleController.shownName(" \n\u{200b} "), "(none)")
+        // Marks piled on one letter would be drawn over the lines above it.
+        XCTAssertEqual(FiddleController.shownName("a" + String(repeating: "\u{301}", count: 30)).unicodeScalars.count, 4)
+    }
 }

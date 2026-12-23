@@ -163,6 +163,16 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(kb.combo, "cmd+KeyS"); XCTAssertEqual(kb.intervalMs, 1000)
     }
 
+    // The alert about unverified settings states the combination, so it has to
+    // be the one that is pressed.
+    func testAKeyCombinationIsKeptAsTheOneThatIsPressed() throws {
+        for (combo, pressed) in ["cmd+KeyW+KeyA": "cmd+KeyA", "KeyA+cmd+cmd+shift": "shift+cmd+KeyA"] {
+            let config = try JSONDecoder().decode(KeyboardConfig.self, from: Data(#"{"combo":"\#(combo)"}"#.utf8))
+            XCTAssertEqual(config.combo, pressed)
+            XCTAssertEqual(HotkeyCombo.parse(combo), HotkeyCombo.parse(pressed))
+        }
+    }
+
     func testEncodeKeyboardConfigEvent() throws {
         let js = try Bridge.script(for: .config(mode: .keyboard, config: .keyboard(KeyboardConfig(combo: "Space", intervalMs: 500, repeat: .times, times: 3))))
         XCTAssertTrue(js.contains("\"mode\":\"keyboard\""))

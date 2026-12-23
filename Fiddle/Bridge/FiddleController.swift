@@ -286,9 +286,9 @@ final class FiddleController {
     private func unverifiedItem(mode: AutomationMode, config: Config) -> (title: String, text: String, confirm: () -> Void)? {
         switch (mode, config) {
         case (.macro, .macro(let mc)) where store.isUnverifiedMacro(mc.macroId):
-            let name = store.settings.macros.first { $0.id == mc.macroId }?.name ?? "This macro"
+            let name = store.settings.macros.first { $0.id == mc.macroId }?.name ?? ""
             return ("Play unverified macro?",
-                    "\u{201C}\(name)\u{201D} came from settings fiddle could not verify, so another program may have planted or changed it. Check its steps in the Macro Player before playing it.",
+                    "This macro came from settings fiddle could not verify, so another program may have planted or changed it. Check its steps in the Macro Player before playing it.\n\nName: \(Self.shownName(name))",
                     { [store] in store.confirmMacro(mc.macroId) })
         case (.recorder, _) where store.isRecordingUnverified:
             return ("Play unverified recording?",
@@ -303,6 +303,33 @@ final class FiddleController {
         default:
             return nil
         }
+    }
+
+    /// A macro or profile name for an alert: one short line, with nothing in it
+    /// that hides, reorders or covers text. Whoever planted the item chose the
+    /// name, so it goes last, where it cannot pass for fiddle's own words.
+    static func shownName(_ name: String) -> String {
+        let limit = 40
+        var shown = String.UnicodeScalarView()
+        var marks = 0
+        for scalar in name.unicodeScalars where shown.count <= limit {
+            switch scalar.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator, .spaceSeparator:
+                if let last = shown.last, last != " " { shown.append(" ") }
+                marks = 0
+            case .format, .privateUse, .surrogate, .unassigned:
+                break
+            case .nonspacingMark, .spacingMark, .enclosingMark:
+                marks += 1
+                if marks <= 3 { shown.append(scalar) }
+            default:
+                shown.append(scalar)
+                marks = 0
+            }
+        }
+        if shown.count > limit { return String(shown.prefix(limit)) + "\u{2026}" }
+        if shown.last == " " { shown.removeLast() }
+        return shown.isEmpty ? "(none)" : String(shown)
     }
 
     /// Every input-relevant value of a mode's configuration, in plain words.
@@ -998,7 +1025,7 @@ final class FiddleController {
             let values = [Config.clicker(p.clicker), .keyboard(p.keyboard), .jiggler(p.jiggler), .antiAFK(p.antiAFK)]
                 .map { "\u{2022} " + Self.describe($0) }.joined(separator: "\n")
             guard alert(title: "Apply unverified profile?",
-                        text: "\u{201C}\(p.name)\u{201D} came from settings fiddle could not verify, so another program may have planted or changed it. Applying it sets:\n\n\(values)",
+                        text: "This profile came from settings fiddle could not verify, so another program may have planted or changed it. Applying it sets:\n\n\(values)\n\nName: \(Self.shownName(p.name))",
                         confirm: "Apply") else { return }
             store.confirmProfile(id)
         }
