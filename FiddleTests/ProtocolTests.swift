@@ -225,6 +225,18 @@ final class ProtocolTests: XCTestCase {
         XCTAssertTrue(js.contains("\"type\":\"log\"")); XCTAssertTrue(js.contains("\"message\":\"Started Auto Clicker\"")); XCTAssertTrue(js.contains("\"level\":\"info\""))
     }
 
+    func testDecodeClearActivityCommand() throws {
+        XCTAssertEqual(try Bridge.decodeCommand(from: try object(#"{"type":"clearActivity"}"#)), .clearActivity)
+    }
+
+    func testEncodeActivityEvent() throws {
+        let js = try Bridge.script(for: .activity(list: [ActivityEntry(at: 1500, message: "Stopped", level: "info")]))
+        XCTAssertTrue(js.contains("\"type\":\"activity\""))
+        XCTAssertTrue(js.contains("\"at\":1500"))
+        XCTAssertTrue(js.contains("\"message\":\"Stopped\""))
+        XCTAssertTrue(js.contains("\"level\":\"info\""))
+    }
+
     func testDecodeRejectsNonObjectBody() {
         // JSONSerialization.data(withJSONObject:) raises an uncatchable ObjC
         // exception for these; decodeCommand must throw a Swift error instead.

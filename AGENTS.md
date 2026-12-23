@@ -22,6 +22,7 @@ Fiddle/
   UI/
     MainWindow.swift        borderless window host
     MenuBar.swift           status item and popover
+    PageLifecycle.swift     when each surface's page is loaded and unloaded
     web/index.html          the live UI markup and styles
     web/app.js              the live UI script (external so the CSP forbids inline script)
   Bridge/
@@ -31,7 +32,8 @@ Fiddle/
   Engine/                   click, jiggle, wake lock, anti-AFK, playback,
                             recorder, key, hotkeys, permissions, power,
                             idle, position picker
-  Models/                   Settings (and its Keychain seal), Macro, Profile, Recording
+  Models/                   Settings (and its Keychain seal), Macro, Profile, Recording,
+                            ActivityLog
 FiddleTests/                XCTest suite
 design/fiddle-mockup.html   visual source of truth, do not edit for behavior
 ```
@@ -41,17 +43,22 @@ Two web surfaces (the main window and the menu-bar popover) share one
 `excluding:` variant so the surface that sent a command does not get its own
 form re-rendered underneath the user.
 
+A surface's page is loaded when the surface is opened and unloaded 30 seconds
+after it is closed, because a loaded page keeps over 100 MB of WebKit processes
+alive. So nothing that should outlast a closed window may live only in the page:
+keep it in `FiddleController`, which replays it when a page sends `ready`.
+
 ## The bridge contract
 
 Web to Swift, via `window.webkit.messageHandlers.fiddle.postMessage({...})`:
 `ready`, `start`, `stop`, `updateConfig`, `pickPosition`, `setHotkey`,
 `resetHotkeys`, `setPref`, `checkPermissions`, `openSettings`, `window`,
-`recordStart`, `recordStop`, `clearRecording`, `saveMacros`, `saveProfiles`,
-`applyProfile`.
+`recordStart`, `recordStop`, `clearRecording`, `clearActivity`, `saveMacros`,
+`saveProfiles`, `applyProfile`.
 
 Swift to web, via `webView.evaluateJavaScript("window.fiddleEvent(<json>)")`:
 `status`, `permissions`, `positionPicked`, `error`, `config`, `prefs`,
-`hotkeys`, `recording`, `macros`, `profiles`, `log`.
+`hotkeys`, `recording`, `macros`, `profiles`, `log`, `activity`.
 
 `Fiddle/Bridge/Protocol.swift` is the authoritative definition of both halves.
 If you change a message, change it there first and keep the JS in

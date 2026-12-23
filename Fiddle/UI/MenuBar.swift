@@ -41,25 +41,75 @@ struct MenuLabel: View {
     }
 }
 
-/// Hosts the popover's web view: a second bridge wired to the shared controller,
-/// loading the compact `surface=menubar` UI. App-level window actions route to
-/// the AppDelegate.
+/// The view SwiftUI keeps in the popover's panel for the life of the app.
+/// SwiftUI does not reliably say when that panel opens and closes (closing it
+/// from code skips onDisappear), so this watches the panel itself.
+final class PopoverHostView: NSView {
+    var onVisibilityChange: ((Bool) -> Void)?
+
+    private static let panelSignals = [
+        NSWindow.didBecomeKeyNotification,
+        NSWindow.didResignKeyNotification,
+        NSWindow.didChangeOcclusionStateNotification,
+    ]
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        for name in Self.panelSignals {
+            NotificationCenter.default.removeObserver(self, name: name, object: nil)
+            if let window {
+                NotificationCenter.default.addObserver(self, selector: #selector(panelChanged), name: name, object: window)
+            }
+        }
+        panelChanged()
+    }
+
+    @objc private func panelChanged() {
+        onVisibilityChange?(window?.isVisible ?? false)
+    }
+}
+
+/// Hosts the popover's page: a second bridge wired to the shared controller,
+/// loading the compact `surface=menubar` UI while the popover is in use.
+/// App-level window actions route to the AppDelegate.
 @MainActor
 final class PopoverController: NSObject, BridgeHost {
     private let log = Logger(subsystem: "com.zapps.fiddle", category: "menubar")
 
-    private(set) var bridge: FiddleBridge!
+    /// Stays in the panel; the page's web view goes inside it.
+    let view = PopoverHostView(frame: NSRect(x: 0, y: 0, width: 300, height: 322))
+    private let controller: FiddleController
     private weak var app: AppDelegate?
+    private var bridge: FiddleBridge?
+    private lazy var page = PageLifecycle(
+        isBusy: { [controller] in controller.isCapturing },
+        load: { [weak self] in self?.loadPage() },
+        unload: { [weak self] in self?.unloadPage() }
+    )
 
     init(controller: FiddleController, app: AppDelegate) {
+        self.controller = controller
         self.app = app
         super.init()
-        bridge = FiddleBridge(host: self, surface: "menubar")
-        bridge.controller = controller
-        controller.addSink(bridge)
+        view.onVisibilityChange = { [weak self] isVisible in
+            if isVisible { self?.page.surfaceShown() } else { self?.page.surfaceHidden() }
+        }
     }
 
-    var webView: WKWebView { bridge.webView }
+    private func loadPage() {
+        let bridge = FiddleBridge(host: self, surface: "menubar")
+        bridge.controller = controller
+        controller.addSink(bridge)
+        bridge.webView.frame = view.bounds
+        bridge.webView.autoresizingMask = [.width, .height]
+        view.addSubview(bridge.webView)
+        self.bridge = bridge
+    }
+
+    private func unloadPage() {
+        bridge?.retire()
+        bridge = nil
+    }
 
     func performWindowAction(_ action: WindowAction) {
         switch action {
@@ -83,13 +133,13 @@ final class PopoverController: NSObject, BridgeHost {
     /// a dismiss action for MenuBarExtra's window style, so this goes through
     /// the hosting window directly.
     private func dismissPopover() {
-        bridge.webView.window?.orderOut(nil)
+        view.window?.orderOut(nil)
     }
 
-    func webViewDidLoad(_ webView: WKWebView) {}
+    func pageIsReady() {}
 }
 
-/// SwiftUI host for the popover web view, created once and reused.
+/// SwiftUI host for the popover, created once and reused.
 struct PopoverContainer: NSViewRepresentable {
     let controller: FiddleController
     let app: AppDelegate
@@ -101,9 +151,7 @@ struct PopoverContainer: NSViewRepresentable {
         if context.coordinator.popover == nil {
             context.coordinator.popover = PopoverController(controller: controller, app: app)
         }
-        let web = context.coordinator.popover!.webView
-        web.frame = NSRect(x: 0, y: 0, width: 300, height: 322)
-        return web
+        return context.coordinator.popover!.view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {}

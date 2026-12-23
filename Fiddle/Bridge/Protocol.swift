@@ -167,6 +167,7 @@ enum Command: Equatable {
     case recordStart
     case recordStop
     case clearRecording
+    case clearActivity
     case saveMacros(macros: [Macro])
     case saveProfiles(profiles: [Profile])
     case applyProfile(id: String)
@@ -219,6 +220,7 @@ extension Command: Decodable {
         case "recordStart":      self = .recordStart
         case "recordStop":       self = .recordStop
         case "clearRecording":   self = .clearRecording
+        case "clearActivity":    self = .clearActivity
         case "resetHotkeys":     self = .resetHotkeys
 
         default:
@@ -272,8 +274,11 @@ enum Event {
     case macros(list: [Macro])
     /// Pushes the saved profile library (sent on ready and after saveProfiles).
     case profiles(list: [Profile])
-    /// One activity-log line for the Activity Log view (session-only on the web).
+    /// One new activity-log line. `error` events are logged as well.
     case log(message: String, level: String)
+    /// The session's activity so far, newest first (sent on `ready`, since a page
+    /// may load long after the things it lists happened).
+    case activity(list: [ActivityEntry])
 }
 
 extension Event: Encodable {
@@ -347,6 +352,10 @@ extension Event: Encodable {
             try c.encode("log", forKey: .type)
             try c.encode(message, forKey: .message)
             try c.encode(level, forKey: .level)
+
+        case .activity(let list):
+            try c.encode("activity", forKey: .type)
+            try c.encode(list, forKey: .list)
         }
     }
 }

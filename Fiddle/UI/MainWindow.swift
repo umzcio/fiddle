@@ -43,12 +43,22 @@ final class MainWindowController: NSObject, BridgeHost {
     private let log = Logger(subsystem: "com.zapps.fiddle", category: "window")
 
     let window: FiddleWindow
-    private(set) var bridge: FiddleBridge!
     let controller: FiddleController
     /// Wired by the app delegate (which owns the Sparkle updater) so the About
     /// overlay's "Check for Updates" button can trigger an update check.
     var onCheckForUpdates: (() -> Void)?
-    private weak var hostedWebView: WKWebView?
+
+    /// The page, while it is loaded.
+    private(set) var bridge: FiddleBridge?
+    private lazy var page = PageLifecycle(
+        isBusy: { [controller] in controller.isCapturing },
+        load: { [weak self] in self?.loadPage() },
+        unload: { [weak self] in self?.unloadPage() }
+    )
+    private var isPageReady = false
+    private var showWhenPageIsReady = false
+    private let dragHandle: DragRegionView
+
     /// Center exactly once (initial layout); later fits keep the position the
     /// user dragged the window to.
     private var hasCenteredOnce = false
@@ -69,6 +79,15 @@ final class MainWindowController: NSObject, BridgeHost {
             backing: .buffered,
             defer: false
         )
+
+        // Top-left drag handle, anchored to the top of the window.
+        let bounds = NSRect(origin: .zero, size: Self.initialSize)
+        let handleHeight: CGFloat = 90
+        let handleWidth: CGFloat = 290
+        dragHandle = DragRegionView(frame: NSRect(
+            x: 0, y: bounds.height - handleHeight, width: handleWidth, height: handleHeight
+        ))
+        dragHandle.autoresizingMask = [.maxXMargin, .minYMargin]   // stay pinned top-left
         super.init()
 
         window.titlebarAppearsTransparent = true
@@ -84,35 +103,48 @@ final class MainWindowController: NSObject, BridgeHost {
         // background, so the web view keeps every click.
         window.isMovableByWindowBackground = false
         window.collectionBehavior = [.fullScreenNone, .managed]
+        window.isReleasedWhenClosed = false // closing hides it; show() brings it back
+        window.delegate = self
 
-        bridge = FiddleBridge(host: self)
-        bridge.controller = controller
-        controller.addSink(bridge)
-
-        let bounds = NSRect(origin: .zero, size: Self.initialSize)
         let container = NSView(frame: bounds)
-
-        let webView = bridge.webView
-        webView.frame = bounds
-        webView.autoresizingMask = [.width, .height]
-        container.addSubview(webView)
-
-        // Top-left drag handle, anchored to the top of the window.
-        let handleHeight: CGFloat = 90
-        let handleWidth: CGFloat = 290
-        let dragHandle = DragRegionView(frame: NSRect(
-            x: 0, y: bounds.height - handleHeight, width: handleWidth, height: handleHeight
-        ))
-        dragHandle.autoresizingMask = [.maxXMargin, .minYMargin]   // stay pinned top-left
         container.addSubview(dragHandle)
-
         window.contentView = container
         window.center()
     }
 
+    /// Bring the window up, loading its page first if needed. The window waits
+    /// for the page, or it would be seen switching from the default skin and
+    /// layout to the saved ones every time it is reopened.
     func show() {
         NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        page.surfaceShown()
+        if isPageReady {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            showWhenPageIsReady = true
+        }
+    }
+
+    // MARK: - Page
+
+    private func loadPage() {
+        let bridge = FiddleBridge(host: self)
+        bridge.controller = controller
+        controller.addSink(bridge)
+        if let container = window.contentView {
+            bridge.webView.frame = container.bounds
+            bridge.webView.autoresizingMask = [.width, .height]
+            container.addSubview(bridge.webView, positioned: .below, relativeTo: dragHandle)
+        }
+        // AppKit only does this by itself the first time a window is shown.
+        window.makeFirstResponder(bridge.webView)
+        self.bridge = bridge
+    }
+
+    private func unloadPage() {
+        bridge?.retire()
+        bridge = nil
+        isPageReady = false
     }
 
     // MARK: - BridgeHost
@@ -125,6 +157,7 @@ final class MainWindowController: NSObject, BridgeHost {
             // Hide rather than destroy: the menu bar item keeps Fiddle running.
             // Quit lives in the MenuBarExtra menu.
             window.orderOut(nil)
+            page.surfaceHidden()
         case .help:
             if let url = URL(string: "https://github.com/umzcio/fiddle") {
                 NSWorkspace.shared.open(url)
@@ -140,11 +173,22 @@ final class MainWindowController: NSObject, BridgeHost {
         }
     }
 
+    /// Resize the borderless window to fit the rendered web shell exactly, so
+    /// there is no empty chrome around it, then show it if it was waiting.
+    func pageIsReady() {
+        isPageReady = true
+        fitToContent { [weak self] in
+            guard let self, showWhenPageIsReady else { return }
+            showWhenPageIsReady = false
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
     /// Re-measure the rendered web shell and resize + center the window to fit.
     /// Called on initial load and whenever the web layout changes size (e.g. the
     /// Simple/Advanced switch), via the `fit` window action.
-    func fitToContent() {
-        guard let webView = hostedWebView else { return }
+    func fitToContent(then completion: (() -> Void)? = nil) {
+        guard let webView = bridge?.webView else { return }
         // Measure the rendered shell itself (not the document, whose width is
         // pinned to the viewport and so never shrinks when the shell does), plus
         // the body padding that gives the shell's drop shadow room to render.
@@ -160,6 +204,7 @@ final class MainWindowController: NSObject, BridgeHost {
         })()
         """
         webView.evaluateJavaScript(js) { [weak self] result, _ in
+            defer { completion?() }
             guard
                 let self,
                 let json = result as? String,
@@ -181,11 +226,14 @@ final class MainWindowController: NSObject, BridgeHost {
             }
         }
     }
+}
 
-    /// Resize the borderless window to fit the rendered web shell exactly, so
-    /// there is no empty chrome around it, then center it on screen.
-    func webViewDidLoad(_ webView: WKWebView) {
-        hostedWebView = webView
-        fitToContent()
+// MARK: - NSWindowDelegate
+
+extension MainWindowController: NSWindowDelegate {
+    /// For anything that closes the window without the page's close orb, such
+    /// as a window switcher pressing its (hidden) close button.
+    func windowWillClose(_ notification: Notification) {
+        page.surfaceHidden()
     }
 }

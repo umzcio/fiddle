@@ -80,9 +80,9 @@ or its own reviewed change.
   when the chosen combo collides with a binding, or suppressing hotkey
   handling while the key engine runs.
 
-- **Macro Player repeat/times are session-only.** They are never persisted,
-  and an updateConfig for mode "macro" is silently dropped by saveConfig.
-  Persisting them means a settings schema addition.
+- **Macro Player repeat/times are session-only.** `FiddleController` remembers
+  them until fiddle quits, but saveConfig never writes them. Persisting them
+  means a settings schema addition.
 
 - **Quitting from Click Sequencer relaunches into Macro Player.** Both
   categories record lastMode "macro" and the restore map resolves it to the

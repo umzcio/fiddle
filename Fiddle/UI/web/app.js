@@ -126,9 +126,10 @@
   // flame is unaffected (it sends its config inline). Switching modes flushes
   // the pending edit immediately so it is never dropped.
 
-  // The popover web view lives (hidden) for the app's lifetime and receives
-  // every broadcast. Rendering it while hidden wastes a layout+paint per edit
-  // and can blow away a live input; render once on reveal instead.
+  // The popover's page stays loaded for a while after the popover closes and
+  // still receives every broadcast. Rendering it while hidden wastes a
+  // layout+paint per edit and can blow away a live input; render once on
+  // reveal instead.
   let menubarDirty = false;
   function renderMenubar(){
     if(document.hidden){ menubarDirty = true; return; }
@@ -390,6 +391,13 @@
   // ---------- macros ----------
   function macroId(){ return 'm' + (state.macros.reduce((n,m)=>Math.max(n, +(m.id||'m0').slice(1)||0),0) + 1); }
   function selectedMacro(){ return state.macros.find(m=>m.id===state.selectedMacro) || state.macros[0] || null; }
+  // The app remembers the selection for the session: this page is unloaded
+  // soon after its window closes. Sent at once, not through persist(), which
+  // follows the view on screen and an undo can run after leaving it.
+  function selectMacro(id){
+    state.selectedMacro=id;
+    send({type:'updateConfig', mode:'macro', config:currentConfig('macro')});
+  }
   // Debounce macro saves the same way config edits are debounced above: every
   // send serializes the whole macro library across the bridge and re-encodes
   // the entire settings blob. Rendering stays immediate; only the bridge send
@@ -451,7 +459,7 @@
         <div class="row"><button class="btn-reset" id="addStep">+ Add step</button></div>
       </div>`;
     // library controls
-    const sel=document.getElementById('macroSel'); if(sel) sel.onchange=()=>{ state.selectedMacro=sel.value; viewSequencer(); applyBanner(); };
+    const sel=document.getElementById('macroSel'); if(sel) sel.onchange=()=>{ selectMacro(sel.value); viewSequencer(); applyBanner(); };
     wireMacroLibraryButtons();
     // step list controls
     content.querySelectorAll('[data-up]').forEach(b=>b.onclick=()=>reorderStep(+b.dataset.up,-1));
@@ -480,19 +488,19 @@
 
   function wireMacroLibraryButtons(){
     const nw=document.getElementById('macroNew');
-    if(nw) nw.onclick=()=>{ const id=macroId(); state.macros.push({id, name:'Macro '+id.slice(1), steps:[]}); state.selectedMacro=id; saveMacros(); rerenderMacroViews(); };
+    if(nw) nw.onclick=()=>{ const id=macroId(); state.macros.push({id, name:'Macro '+id.slice(1), steps:[]}); selectMacro(id); saveMacros(); rerenderMacroViews(); };
     const ren=document.getElementById('macroRen');
     if(ren) ren.onclick=()=>{ const m=selectedMacro(); if(!m) return; const name=prompt('Macro name', m.name); if(name){ m.name=name; saveMacros(); rerenderMacroViews(); } };
     const dup=document.getElementById('macroDup');
-    if(dup) dup.onclick=()=>{ const m=selectedMacro(); if(!m) return; const id=macroId(); state.macros.push({id, name:m.name+' copy', steps:JSON.parse(JSON.stringify(m.steps))}); state.selectedMacro=id; saveMacros(); rerenderMacroViews(); };
+    if(dup) dup.onclick=()=>{ const m=selectedMacro(); if(!m) return; const id=macroId(); state.macros.push({id, name:m.name+' copy', steps:JSON.parse(JSON.stringify(m.steps))}); selectMacro(id); saveMacros(); rerenderMacroViews(); };
     const del=document.getElementById('macroDel');
     if(del) del.onclick=()=>{ const m=selectedMacro(); if(!m) return;
       const idx=state.macros.indexOf(m);
       state.macros=state.macros.filter(x=>x.id!==m.id);
-      state.selectedMacro=state.macros[0]?state.macros[0].id:null;
+      selectMacro(state.macros[0]?state.macros[0].id:null);
       saveMacros(); rerenderMacroViews();
       showUndo(`Macro "${m.name}" deleted.`,
-        ()=>{ state.macros.splice(Math.min(idx,state.macros.length),0,m); state.selectedMacro=m.id; saveMacros(); rerenderMacroViews(); });
+        ()=>{ state.macros.splice(Math.min(idx,state.macros.length),0,m); selectMacro(m.id); saveMacros(); rerenderMacroViews(); });
     };
   }
   function rerenderMacroViews(){ if(state.cat==='sequencer'){ viewSequencer(); applyBanner(); } if(state.cat==='macro'){ viewMacroPlayer(); applyBanner(); } }
@@ -552,18 +560,18 @@
         <div class="row"><span class="lab">Count</span>
           <input class="field" id="mpTimes" value="${r.times}" aria-label="Number of times to repeat"><span class="hint">times (when Times is selected)</span></div>
       </div>`;
-    const sel=document.getElementById('mpSel'); if(sel) sel.onchange=()=>{ state.selectedMacro=sel.value; viewMacroPlayer(); applyBanner(); };
-    const dup=document.getElementById('mpDup'); if(dup) dup.onclick=()=>{ const mm=selectedMacro(); if(!mm) return; const id=macroId(); state.macros.push({id, name:mm.name+' copy', steps:JSON.parse(JSON.stringify(mm.steps))}); state.selectedMacro=id; saveMacros(); rerenderMacroViews(); };
+    const sel=document.getElementById('mpSel'); if(sel) sel.onchange=()=>{ selectMacro(sel.value); viewMacroPlayer(); applyBanner(); };
+    const dup=document.getElementById('mpDup'); if(dup) dup.onclick=()=>{ const mm=selectedMacro(); if(!mm) return; const id=macroId(); state.macros.push({id, name:mm.name+' copy', steps:JSON.parse(JSON.stringify(mm.steps))}); selectMacro(id); saveMacros(); rerenderMacroViews(); };
     const del=document.getElementById('mpDel'); if(del) del.onclick=()=>{ const mm=selectedMacro(); if(!mm) return;
       const idx=state.macros.indexOf(mm);
       state.macros=state.macros.filter(x=>x.id!==mm.id);
-      state.selectedMacro=state.macros[0]?state.macros[0].id:null;
+      selectMacro(state.macros[0]?state.macros[0].id:null);
       saveMacros(); rerenderMacroViews();
       showUndo(`Macro "${mm.name}" deleted.`,
-        ()=>{ state.macros.splice(Math.min(idx,state.macros.length),0,mm); state.selectedMacro=mm.id; saveMacros(); rerenderMacroViews(); });
+        ()=>{ state.macros.splice(Math.min(idx,state.macros.length),0,mm); selectMacro(mm.id); saveMacros(); rerenderMacroViews(); });
     };
-    seg('mpRepeat', v=>r.repeat=v);
-    bind('mpTimes', v=>r.times=+v||1);
+    seg('mpRepeat', v=>{r.repeat=v; persist();});
+    bind('mpTimes', v=>{r.times=+v||1; persist();});
   }
 
   function profileId(){ return 'p' + (state.profiles.reduce((n,p)=>Math.max(n, +(p.id||'p0').slice(1)||0),0) + 1); }
@@ -611,10 +619,14 @@
   }
   function applyProfiles(list){ state.profiles = Array.isArray(list)?list:[]; if(state.surface==='menubar'){ renderMenubar(); return; } if(state.cat==='profiles'){ viewProfiles(); applyBanner(); } }
 
+  function clockTime(d){ return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n=>String(n).padStart(2,'0')).join(':'); }
+  // Everything logged this session, sent when the page loads.
+  function applyActivity(list){
+    state.activity = (Array.isArray(list)?list:[]).map(e=>({ time:clockTime(new Date(e.at)), message:e.message, level:e.level }));
+    if(state.cat==='activity'){ viewActivity(); applyBanner(); }
+  }
   function pushActivity(message, level){
-    const d=new Date();
-    const t=`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')}`;
-    state.activity.unshift({ time:t, message, level:level||'info' });
+    state.activity.unshift({ time:clockTime(new Date()), message, level:level||'info' });
     if(state.activity.length>60) state.activity.length=60;
     announceSR(message);
     if(state.cat==='activity'){ viewActivity(); applyBanner(); }
@@ -636,7 +648,7 @@
         <div class="reclist">${rows || '<div class="step" style="opacity:.7">Nothing yet. Start something and it will show up here.</div>'}</div>
         <div class="row"><button class="btn-reset" id="actClear">Clear</button></div>
       </div>`;
-    const c=document.getElementById('actClear'); if(c) c.onclick=()=>{ state.activity=[]; viewActivity(); applyBanner(); };
+    const c=document.getElementById('actClear'); if(c) c.onclick=()=>{ state.activity=[]; send({type:'clearActivity'}); viewActivity(); applyBanner(); };
   }
 
   function viewHotkeys(){
@@ -1092,6 +1104,10 @@
     } else if(mode==='recorder'){
       state.recorder.repeat = cfg.repeat==='times' ? 'times' : 'until';
       state.recorder.times = Math.round(+cfg.times||0) || 1;
+    } else if(mode==='macro'){
+      state.selectedMacro = cfg.macroId || null;
+      state.macroRepeat.repeat = cfg.repeat==='times' ? 'times' : 'until';
+      state.macroRepeat.times = Math.round(+cfg.times||0) || 1;
     }
     if(state.surface==='menubar'){ renderMenubar(); return; }
     if(state.cat===mode && views[mode]) views[mode](); // re-render if showing this mode
@@ -1137,7 +1153,11 @@
         if(cat) state.cat = cat;
       }
     }
+    // The skin crossfade is for switching skins. A page that has just loaded
+    // goes straight to the saved one instead of fading in from the default.
+    if(first) document.body.style.transition='none';
     applySkin(state.prefs.skin);
+    if(first){ void getComputedStyle(document.body).getPropertyValue('--ac-glow'); document.body.style.transition=''; }
     if(state.surface==='menubar'){
       if(first){ renderMenubar(); }
       return;
@@ -1184,10 +1204,15 @@
         case 'macros':         applyMacros(e.list); break;
         case 'profiles':       applyProfiles(e.list); break;
         case 'log':            pushActivity(e.message, e.level); break;
+        case 'activity':       applyActivity(e.list); break;
         case 'error':          console.error('[fiddle]', e.message); pushActivity(e.message, 'error'); break;
       }
     }catch(err){ console.error('[fiddle] event handler failed', err); }
   };
+
+  // Called just before the app unloads this page, for anything still waiting
+  // on a timer. Must stay synchronous.
+  window.fiddleFlush=function(){ flushPersist(); flushSaveMacros(); finalizeUndo(); };
 
   // ---------- window orbs (?  -  x) ----------
   (function(){

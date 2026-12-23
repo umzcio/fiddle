@@ -42,7 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.show()
         }
         // Warnings about unverified settings get a native alert, on the next
-        // turn of the run loop so the window (if any) is up behind it.
+        // turn of the run loop so launch can finish. The window (if any) comes
+        // up once its page has loaded, after the alert is dismissed.
         DispatchQueue.main.async { [controller] in controller.presentStartupNotices() }
     }
 

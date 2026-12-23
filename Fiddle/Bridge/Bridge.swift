@@ -29,7 +29,8 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
 @MainActor
 protocol BridgeHost: AnyObject {
     func performWindowAction(_ action: WindowAction)
-    func webViewDidLoad(_ webView: WKWebView)
+    /// The page has loaded and been sent the saved state.
+    func pageIsReady()
 }
 
 @MainActor
@@ -55,6 +56,9 @@ final class FiddleBridge: NSObject {
         }
         controller.addUserScript(WKUserScript(source: boot, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         configuration.userContentController = controller
+        // The page stores nothing itself. With an in-memory store, WebKit's
+        // network process can exit once every page is gone.
+        configuration.websiteDataStore = .nonPersistent()
 
         let webView = FiddleWebView(frame: .zero, configuration: configuration)
         self.webView = webView
@@ -96,6 +100,16 @@ final class FiddleBridge: NSObject {
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
+    /// Let go of the page. It is first asked to send anything it was still
+    /// holding back (a debounced edit, a deferred "clear recording"), and the
+    /// bridge stays alive until that has arrived.
+    func retire() {
+        webView.removeFromSuperview()
+        webView.evaluateJavaScript("window.fiddleFlush && window.fiddleFlush()") { _, _ in
+            withExtendedLifetime(self) {}
+        }
+    }
+
     // MARK: - Command routing
 
     private func route(_ command: Command) {
@@ -105,6 +119,7 @@ final class FiddleBridge: NSObject {
             return
         }
         controller?.handle(command, from: self)
+        if case .ready = command { host?.pageIsReady() }
     }
 }
 
@@ -134,10 +149,6 @@ extension FiddleBridge: WKScriptMessageHandler {
 // MARK: - WKNavigationDelegate
 
 extension FiddleBridge: WKNavigationDelegate {
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        host?.webViewDidLoad(webView)
-    }
-
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

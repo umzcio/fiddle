@@ -30,6 +30,12 @@ final class FiddleController {
     }
 
     private func broadcast(_ event: Event) {
+        // Logged here as well, for pages that are not loaded right now.
+        switch event {
+        case .log(let message, let level): activity.add(message, level: level)
+        case .error(let message):          activity.add(message, level: "error")
+        default: break
+        }
         sinks.removeAll { $0.sink == nil }
         for entry in sinks { entry.sink?.emit(event) }
     }
@@ -62,6 +68,17 @@ final class FiddleController {
     private var status: RunStatus = .idle
     private var lastMode: AutomationMode = .clicker
     private var pickPurpose: String?
+
+    // Session state that a page would lose when it is unloaded, replayed by
+    // pushInitialState.
+    private var activity = ActivityLog()
+    /// The Macro Player's selected macro and repeat setting. Not persisted,
+    /// see FOLLOWUP.md.
+    private var macroPlayer: MacroConfig?
+
+    /// True while the user is recording clicks or picking a position. The page
+    /// that asked must stay loaded to receive the result.
+    var isCapturing: Bool { clickRecorder.isRecording || picker.isPicking }
 
     /// One row per automation mode; every mode-enumerating site derives from
     /// this table so a new case cannot ship half-wired.
@@ -97,7 +114,7 @@ final class FiddleController {
         case .macro:
             return ModeDescriptor(label: "Macro", needsAccessibility: true,
                                    permissionMessage: "Accessibility permission is required to play a macro.",
-                                   // Macro configs are session-only and not pushed on boot; see FOLLOWUP.md.
+                                   // Session-only, so pushInitialState sends it separately; see FOLLOWUP.md.
                                    pushesInitialConfig: false)
         case .keyboard:
             return ModeDescriptor(label: "Auto Presser", needsAccessibility: true,
@@ -113,7 +130,7 @@ final class FiddleController {
 
     /// Launch-time warnings about settings fiddle could not vouch for. Shown
     /// in a native alert by `presentStartupNotices()` (visible even when the
-    /// window is hidden) and logged on every surface that boots.
+    /// window is hidden) and in the Activity Log.
     private(set) var startupNotices: [String] = []
     /// The alert stays pending until the user clicks its OK button.
     private var startupNoticesPending = false
@@ -173,6 +190,7 @@ final class FiddleController {
         store.acknowledgeAdoption()
         hotkeys.acknowledgeResets()
         startupNotices = notices
+        for notice in notices { activity.add(notice, level: "error") }
         startupNoticesPending = !notices.isEmpty
     }
 
@@ -310,6 +328,9 @@ final class FiddleController {
             if saveConfig(mode: mode, config: config) {
                 broadcast(.config(mode: mode, config: config), excluding: sink)
             }
+            // Remembered here and not in start(), so playing a macro from the
+            // popover does not change what the Macro Player shows.
+            if case .macro(let macro) = config { macroPlayer = macro }
         case .pickPosition(let purpose):      beginPick(purpose: purpose)
         case .setHotkey(let action, let combo): setHotkey(action: action, combo: combo)
         case .resetHotkeys:
@@ -327,6 +348,7 @@ final class FiddleController {
         case .recordStart:                    beginRecording()
         case .recordStop:                     endRecording()
         case .clearRecording:                 clearRecording()
+        case .clearActivity:                  activity.clear()
         case .saveMacros(let macros):         saveMacros(macros)
         case .saveProfiles(let profiles):     saveProfiles(profiles)
         case .applyProfile(let id):           applyProfile(id)
@@ -719,27 +741,25 @@ final class FiddleController {
     /// Push the full saved state. Scoped to the surface whose `ready` asked for
     /// it; one surface booting must not re-render (and re-fit) the other.
     private func pushInitialState(to sink: EngineEventSink? = nil) {
-        // .macro is deliberately excluded here (session-only; see FOLLOWUP.md).
+        // .macro is not saved (see FOLLOWUP.md); its session value follows below.
         // Enum declaration order (clicker, jiggler, wakeLock, antiAFK, recorder,
         // macro, keyboard) with macro filtered out yields the same send order
         // as the six explicit calls this replaced.
         for mode in AutomationMode.allCases where Self.descriptor(for: mode).pushesInitialConfig {
             send(.config(mode: mode, config: config(for: mode)), to: sink)
         }
+        if let macroPlayer { send(.config(mode: .macro, config: .macro(macroPlayer)), to: sink) }
         emitPermissions(to: sink)
         send(prefsEvent(), to: sink)
         emitHotkeys(to: sink)
         emitRecording(to: sink)
         emitMacros(to: sink)
         emitProfiles(to: sink)
-        // A surface can boot while an engine is already running (the popover's
-        // web view is created on first open; hotkeys work before that). Without
-        // this it shows Idle and its flame would restart instead of stop.
+        // A page can load while an engine is already running (it is created when
+        // its surface opens; hotkeys work without one). Without this it shows
+        // Idle and its flame would restart instead of stop.
         send(.status(status), to: sink)
-        // Logged on every surface; the alert is what makes sure they are seen.
-        for notice in startupNotices {
-            send(.error(message: notice), to: sink)
-        }
+        send(.activity(list: activity.entries), to: sink)
     }
 
     /// Persist a config edit. Returns false when the (mode, config) shapes do
