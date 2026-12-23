@@ -16,13 +16,6 @@ final class PageLoadingTests: XCTestCase {
     }
     private let host = Host()
 
-    /// Wait without blocking the main thread, which the page needs too.
-    private func eventually(_ what: String, file: StaticString = #filePath, line: UInt = #line,
-                            _ condition: () -> Bool) async throws {
-        for _ in 0..<1000 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertTrue(condition(), what, file: file, line: line)
-    }
-
     // MARK: - A page that fails
 
     func testAMissingPageIsReported() async throws {

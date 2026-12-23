@@ -16,6 +16,17 @@ extension XCTestCase {
             XCTFail("timed out after \(timeout)s waiting for condition", file: file, line: line)
         }
     }
+
+    /// Wait without blocking the main thread, for what needs it too. Giving up
+    /// ends the test, whose other waits would only time out as well.
+    @MainActor
+    func eventually(_ what: String, file: StaticString = #filePath, line: UInt = #line,
+                    _ condition: () -> Bool) async throws {
+        for _ in 0..<1000 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+        guard !condition() else { return }
+        XCTFail("not so: \(what)", file: file, line: line)
+        throw CancellationError()
+    }
 }
 
 /// A page as the controller sees it: it keeps every event it is sent.

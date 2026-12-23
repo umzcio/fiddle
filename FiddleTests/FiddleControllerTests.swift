@@ -1,3 +1,4 @@
+import KeyboardShortcuts
 import XCTest
 @testable import Fiddle
 
@@ -66,6 +67,80 @@ final class FiddleControllerTests: XCTestCase {
         XCTAssertEqual(controller.loadFakePage().status, .running)
         controller.handle(.stop)
         XCTAssertEqual(controller.loadFakePage().status, .idle)
+    }
+
+    // MARK: - What runs and what is on screen
+
+    // Opening another view changes the last mode, not what is running. In these
+    // tests the engines run, but nothing they post reaches the Mac (see FakeMac).
+    private func open(_ mode: AutomationMode, in controller: FiddleController) {
+        controller.handle(.setPref(key: "lastMode", value: .string(mode.rawValue)))
+    }
+    private let quietJiggler = Config.jiggler(JigglerConfig(intervalSec: 60, distancePx: 1, mode: .zen, keepAwake: false, idleOnly: false))
+
+    func testTheLightGoesOutAfterACountedRunWhateverIsOnScreen() async throws {
+        let mac = FakeMac(), page = FakePage()
+        mac.permissions.accessibility = true
+        let controller = FiddleController.forTesting(on: mac)
+        controller.addSink(page)
+        controller.store.setRecording([RecordedEvent(kind: .down, button: .left, x: 10, y: 10, delayMs: 0)])
+        controller.store.setMacros([Macro(id: "m1", name: "Click", steps: [
+            MacroStep(kind: .click, button: .left, clickType: .single, x: 10, y: 10, ms: 0),
+        ])])
+        var clicker = Settings.default.clicker, keyboard = Settings.default.keyboard
+        (clicker.repeat, clicker.times, clicker.intervalMs) = (.times, 1, 10)
+        (keyboard.repeat, keyboard.times, keyboard.intervalMs) = (.times, 1, 10)
+        for (mode, config) in [(AutomationMode.clicker, Config.clicker(clicker)), (.keyboard, .keyboard(keyboard)),
+                               (.recorder, .recorder(RecorderConfig(repeat: .times, times: 1))),
+                               (.macro, .macro(MacroConfig(macroId: "m1", repeat: .times, times: 1)))] {
+            controller.handle(.start(mode: mode, config: config))
+            XCTAssertEqual(page.status, .running, "\(mode)")
+            open(.wakeLock, in: controller)
+            try await eventually("\(mode) has ended") { page.status == .idle }
+        }
+    }
+
+    func testAnEndedRunDoesNotPutOutTheLightOfTheNext() async throws {
+        let mac = FakeMac(), page = FakePage()
+        mac.permissions.accessibility = true
+        let controller = FiddleController.forTesting(on: mac)
+        controller.addSink(page)
+        defer { controller.handle(.stop) }
+        var clicker = Settings.default.clicker
+        (clicker.repeat, clicker.times, clicker.intervalMs) = (.times, 1, 10)
+        controller.handle(.start(mode: .clicker, config: .clicker(clicker)))
+        Thread.sleep(forTimeInterval: 0.1)   // it ends, and its report waits for the main thread
+        controller.handle(.start(mode: .jiggler, config: quietJiggler))
+        open(.clicker, in: controller)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(page.status, .running)
+    }
+
+    func testTheJigglerHotkeyStopsTheJigglerWhateverIsOnScreen() {
+        let mac = FakeMac()
+        mac.permissions.accessibility = true
+        let controller = FiddleController.forTesting(on: mac)
+        defer { controller.handle(.stop) }
+        controller.handle(.start(mode: .jiggler, config: quietJiggler))
+        open(.clicker, in: controller)
+        mac.hotkeys.press(.init(.f7))
+        XCTAssertEqual(controller.loadFakePage().status, .idle)
+    }
+
+    func testLosingAccessibilityStopsOnlyWhatNeedsIt() {
+        let mac = FakeMac()
+        let controller = FiddleController.forTesting(on: mac)
+        defer { controller.handle(.stop) }
+        let wakeLock = Config.wakeLock(WakeLockConfig(keepDisplayAwake: false, keepSystemAwake: true))
+        for (running, config, shown, expected) in [(AutomationMode.jiggler, quietJiggler, AutomationMode.wakeLock, RunStatus.idle),
+                                                   (.wakeLock, wakeLock, .jiggler, .running)] {
+            mac.permissions.accessibility = true
+            controller.handle(.start(mode: running, config: config))
+            open(shown, in: controller)
+            mac.permissions.accessibility = false
+            controller.recheckPermissions()
+            XCTAssertEqual(controller.loadFakePage().status, expected, "\(running) with \(shown) on screen")
+        }
     }
 
     // MARK: - Settings fiddle could not verify

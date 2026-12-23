@@ -78,13 +78,6 @@ or its own reviewed change.
   after a relaunch and after the window has been closed long enough for its
   page to be unloaded. Cosmetic; distinguishing them needs a UI-only pref.
 
-- **The light stays on Running if another mode is opened during a counted
-  run.** Each engine's `onFinished` goes back to Idle only while `lastMode` is
-  still its own mode, and opening a mode's view changes `lastMode`. The next
-  press of START or the hotkey then only resets the light. Confirmed in a test
-  copy (2026-12-23) with a macro played once. `onFinished` should check that
-  no engine is running instead.
-
 - **Two small gaps in Undo.** While a profile or macro is being named, the
   Undo message behind the dialog cannot be clicked and its 6 seconds run on.
   And Record makes a waiting Clear final even if the recording then cannot
@@ -106,3 +99,9 @@ or its own reviewed change.
   the fix-naming-and-recorder-clear branch (2026-12-23): Record finishes a
   clear that is still waiting on its Undo. Clear is off while recording,
   because pressing it then lost the recording the same way.
+
+- **The light stayed on Running if another mode was opened during a counted
+  run.** Fixed on the settings-hardening branch (2026-12-23): when a run ends,
+  the light follows what is still running instead of the view on screen. The
+  same mistake kept the jiggler hotkey from stopping the jiggler, and the
+  check for a revoked Accessibility permission from seeing the run.

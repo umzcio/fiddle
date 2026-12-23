@@ -161,13 +161,17 @@ final class FiddleController {
         keyEngine = parts.keyEngine
         ask = parts.ask
         self.lastMode = AutomationMode(rawValue: store.settings.prefs.lastMode) ?? .clicker
-        // The !isRunning guard drops stale completions: a bounded run's
-        // finished Task can land on the main actor after a stop+restart of the
-        // same mode, and must not flip the fresh run's status to idle.
-        clickEngine.onFinished    = { [weak self] in guard let self, self.lastMode == .clicker, !self.clickEngine.isRunning else { return }; self.setStatus(.idle) }
+        // A bounded run has ended. The report can land on the main actor after
+        // the next start, of any mode, whose status it must leave alone. The
+        // last mode says nothing here: it follows the view the user opens.
+        let runEnded: @MainActor () -> Void = { [weak self] in
+            guard let self, activeMode == nil else { return }
+            setStatus(.idle)
+        }
+        clickEngine.onFinished = runEnded
+        playbackEngine.onFinished = runEnded
+        keyEngine.onFinished = runEnded
         picker.onPicked = { [weak self] x, y in self?.handlePicked(x: x, y: y) }
-        playbackEngine.onFinished = { [weak self] in guard let self, self.lastMode == .recorder || self.lastMode == .macro, !self.playbackEngine.isRunning else { return }; self.setStatus(.idle) }
-        keyEngine.onFinished      = { [weak self] in guard let self, self.lastMode == .keyboard, !self.keyEngine.isRunning else { return }; self.setStatus(.idle) }
         clickRecorder.exclude = { [weak self] point in self?.pointInsideAppWindow(point) ?? false }
         clickRecorder.onLimitReached = { [weak self] in
             guard let self else { return }
@@ -797,7 +801,7 @@ final class FiddleController {
     }
 
     private func hotkeyToggleJiggler() {
-        if status == .running && lastMode == .jiggler {
+        if activeMode == .jiggler {
             stopAll()
         } else if hotkeyMayStart(.jiggler) {
             start(mode: .jiggler, config: config(for: .jiggler))
@@ -858,8 +862,7 @@ final class FiddleController {
         // Engines that post events silently no-op once Accessibility is
         // revoked: the timer keeps firing and the LED shows Running while
         // nothing happens. Stop honestly instead.
-        let postsEvents = AutomationMode.allCases.filter { Self.descriptor(for: $0).needsAccessibility }
-        if status == .running, postsEvents.contains(lastMode), !permissions.accessibilityTrusted() {
+        if let activeMode, Self.descriptor(for: activeMode).needsAccessibility, !permissions.accessibilityTrusted() {
             stopAll()
             broadcast(.error(message: "Accessibility permission was revoked, so automation was stopped."))
         }
