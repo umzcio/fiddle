@@ -357,7 +357,7 @@
     content.innerHTML=
       `<div class="group"><h4>Capture</h4>
         <div class="row">
-          <div class="seg"><button id="recBtn" class="${recording?'on':''}" aria-pressed="${recording?'true':'false'}">${recording?'■ Stop':'● Record'}</button><button id="recClear">✕ Clear</button></div>
+          <div class="seg"><button id="recBtn" class="${recording?'on':''}" aria-pressed="${recording?'true':'false'}">${recording?'■ Stop':'● Record'}</button><button id="recClear" ${recording?'disabled':''}>✕ Clear</button></div>
           <span class="hint">${recording?'recording your clicks…':'records clicks in any app'}</span>
         </div>
         ${permNote}
@@ -372,7 +372,12 @@
           <input class="field" id="recTimes" value="${r.times}" aria-label="Number of times to repeat"><span class="hint">times (when Times is selected)</span></div>
       </div>`;
     const recBtn=document.getElementById('recBtn');
-    if(recBtn) recBtn.onclick=()=>send({type: state.recordingActive ? 'recordStop' : 'recordStart'});
+    if(recBtn) recBtn.onclick=()=>{
+      if(state.recordingActive){ send({type:'recordStop'}); return; }
+      // A clear still waiting on its Undo would take the new recording with it.
+      if(undoState && undoState.onExpire) finalizeUndo();
+      send({type:'recordStart'});
+    };
     const recClear=document.getElementById('recClear');
     if(recClear) recClear.onclick=()=>{
       if(!(state.recording||[]).length) return;

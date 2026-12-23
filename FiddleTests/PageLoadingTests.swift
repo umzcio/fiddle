@@ -229,6 +229,38 @@ final class PageLoadingTests: XCTestCase {
         }
     }
 
+    /// What the page sends about recordings, and does not deliver: recording
+    /// asks macOS for a permission.
+    private func recordingCommands(after clicks: String, in bridge: FiddleBridge) async throws -> String? {
+        try await bridge.webView.evaluateJavaScript("""
+            var sent = [];
+            window.webkit.messageHandlers.fiddle.postMessage = m => sent.push(m.type);
+            document.querySelector('.app[data-cat="recorder"]').click();
+            \(clicks)
+            window.fiddleFlush();   // whatever is still waiting
+            sent.filter(type => /record/i.test(type)).join(', ')
+            """) as? String
+    }
+    private let oneClick = [RecordedEvent(kind: .down, button: .left, x: 1, y: 1, delayMs: 0)]
+
+    func testRecordingAfterAClearDoesNotLeaveTheClearForLater() async throws {
+        let controller = FiddleController.forTesting()
+        controller.store.setRecording(oneClick)
+        let bridge = try await openPage(controller)
+        let sent = try await recordingCommands(after: """
+            document.getElementById('recClear').click();
+            document.getElementById('recBtn').click();
+            """, in: bridge)
+        XCTAssertEqual(sent, "clearRecording, recordStart", "a later clear would take the new recording with it")
+    }
+
+    func testARecordingUnderWayCannotBeCleared() async throws {
+        let bridge = try await openPage(.forTesting())
+        bridge.emit(.recording(active: true, steps: RecordedSequence.displaySteps(oneClick)))
+        let sent = try await recordingCommands(after: "document.getElementById('recClear').click();", in: bridge)
+        XCTAssertEqual(sent, "")
+    }
+
     // MARK: - Messages
 
     func testACommandFiddleCannotReadIsInTheActivityLog() async throws {

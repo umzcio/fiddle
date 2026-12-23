@@ -78,12 +78,6 @@ or its own reviewed change.
   after a relaunch and after the window has been closed long enough for its
   page to be unloaded. Cosmetic; distinguishing them needs a UI-only pref.
 
-- **Clear and then Record within 6 seconds loses the new recording.** Clear
-  in the Click Recorder only sends `clearRecording` once the Undo toast
-  expires, and by then that stops and discards the recording just started.
-  Record should finish a pending clear first. Found in the review of page
-  unloading (2026-12-22), not caused by it.
-
 ## Resolved since filing
 
 - **PositionPicker can capture fiddle's own synthesized click as the pick.**
@@ -95,3 +89,8 @@ or its own reviewed change.
   confirmed that WKWebView answers `prompt()` with null, so saving a profile
   and renaming a macro did nothing. Both now ask in the page (`askName` in
   `app.js`).
+
+- **Clear and then Record within 6 seconds lost the new recording.** Fixed on
+  the fix-naming-and-recorder-clear branch (2026-12-23): Record finishes a
+  clear that is still waiting on its Undo. Clear is off while recording,
+  because pressing it then lost the recording the same way.
