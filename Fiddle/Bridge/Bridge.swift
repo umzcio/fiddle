@@ -31,6 +31,8 @@ protocol BridgeHost: AnyObject {
     func performWindowAction(_ action: WindowAction)
     /// The page has loaded and been sent the saved state.
     func pageIsReady()
+    /// The page did not load, or its process keeps dying. It is of no more use.
+    func pageFailed()
 }
 
 @MainActor
@@ -44,8 +46,21 @@ final class FiddleBridge: NSObject {
 
     private let log = Logger(subsystem: "com.zapps.fiddle", category: "bridge")
 
-    init(host: BridgeHost?, surface: String? = nil) {
+    /// Built by hand, because `Bundle` remembers a file it once failed to find.
+    static let bundledIndex = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/web/index.html")
+
+    private let index: URL
+    /// How many seconds the page may take to say `ready`. A fraction of one is
+    /// usual, but a Mac that is busy logging in can need far longer.
+    private let loadTimeout: Int
+    private var isReady = false
+    private var lastDeath: Date?
+
+    init(host: BridgeHost?, surface: String? = nil,
+         index: URL = FiddleBridge.bundledIndex, loadTimeout: Int = 30) {
         self.host = host
+        self.index = index
+        self.loadTimeout = loadTimeout
 
         let configuration = WKWebViewConfiguration()
         let controller = WKUserContentController()
@@ -83,12 +98,27 @@ final class FiddleBridge: NSObject {
     }
 
     private func loadUI() {
-        guard let index = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "web") else {
-            log.error("web/index.html not found in bundle")
-            return
+        isReady = false
+        webView.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
+        waitForReady(seconds: loadTimeout)
+    }
+
+    /// Counted one second at a time, because an alert holds up the main queue,
+    /// and the page's messages with it, for as long as it is open.
+    private func waitForReady(seconds: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, !isReady else { return }
+            if seconds > 1 { waitForReady(seconds: seconds - 1) } else { fail("it never said ready") }
         }
-        let webDir = index.deletingLastPathComponent()
-        webView.loadFileURL(index, allowingReadAccessTo: webDir)
+    }
+
+    private func fail(_ reason: String) {
+        log.error("page failed: \(reason, privacy: .public)")
+        // From the run loop, so that an alert about it does not hold up the
+        // main queue, and waits for any other alert to close.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { self?.host?.pageFailed() }
+        }
     }
 
     /// Send an Event to the page.
@@ -104,7 +134,9 @@ final class FiddleBridge: NSObject {
     /// holding back (a debounced edit, a deferred "clear recording"), and the
     /// bridge stays alive until that has arrived.
     func retire() {
+        host = nil
         webView.removeFromSuperview()
+        guard isReady else { return }   // nothing to send, and it may never answer
         webView.evaluateJavaScript("window.fiddleFlush && window.fiddleFlush()") { _, _ in
             withExtendedLifetime(self) {}
         }
@@ -119,7 +151,10 @@ final class FiddleBridge: NSObject {
             return
         }
         controller?.handle(command, from: self)
-        if case .ready = command { host?.pageIsReady() }
+        if case .ready = command {
+            isReady = true
+            host?.pageIsReady()
+        }
     }
 }
 
@@ -140,7 +175,7 @@ extension FiddleBridge: WKScriptMessageHandler {
                 route(try Bridge.decodeCommand(from: body))
             } catch {
                 log.error("bad command: \(String(describing: error), privacy: .public)")
-                emit(.error(message: "Bad command from UI"))
+                controller?.broadcast(.error(message: "Bad command from UI"))
             }
         }
     }
@@ -168,5 +203,17 @@ extension FiddleBridge: WKNavigationDelegate {
             NSWorkspace.shared.open(url)
         }
         decisionHandler(.cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if !isReady { fail("load error \((error as NSError).code)") }
+    }
+
+    /// Left alone, WebKit reloads such a page only once its window is showing,
+    /// and the main window waits for the page before it shows.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        let isRepeat = lastDeath.map { Date().timeIntervalSince($0) < 30 } ?? false
+        lastDeath = Date()
+        if isRepeat { fail("its process keeps dying") } else { loadUI() }
     }
 }

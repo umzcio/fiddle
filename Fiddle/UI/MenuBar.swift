@@ -80,14 +80,15 @@ final class PopoverController: NSObject, BridgeHost {
     let view = PopoverHostView(frame: NSRect(x: 0, y: 0, width: 300, height: 322))
     private let controller: FiddleController
     private weak var app: AppDelegate?
-    private var bridge: FiddleBridge?
+    /// The page, while it is loaded.
+    private(set) var bridge: FiddleBridge?
     private lazy var page = PageLifecycle(
         isBusy: { [controller] in controller.isCapturing },
         load: { [weak self] in self?.loadPage() },
         unload: { [weak self] in self?.unloadPage() }
     )
 
-    init(controller: FiddleController, app: AppDelegate) {
+    init(controller: FiddleController, app: AppDelegate?) {
         self.controller = controller
         self.app = app
         super.init()
@@ -102,6 +103,7 @@ final class PopoverController: NSObject, BridgeHost {
         controller.addSink(bridge)
         bridge.webView.frame = view.bounds
         bridge.webView.autoresizingMask = [.width, .height]
+        bridge.webView.alphaValue = 0   // until pageIsReady()
         view.addSubview(bridge.webView)
         self.bridge = bridge
     }
@@ -136,7 +138,23 @@ final class PopoverController: NSObject, BridgeHost {
         view.window?.orderOut(nil)
     }
 
-    func pageIsReady() {}
+    /// The panel is on screen while its page loads, so the page stays invisible
+    /// until it has drawn itself with the saved skin and layout: two frames on,
+    /// the first of them is on screen. (Not `isHidden`: a hidden page does not
+    /// draw.)
+    func pageIsReady() {
+        guard let webView = bridge?.webView else { return }
+        let drawn = "await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+        webView.callAsyncJavaScript(drawn, in: nil, in: .page) { [weak webView] _ in webView?.alphaValue = 1 }
+    }
+
+    /// The next time the popover opens starts over.
+    func pageFailed() {
+        let wasShown = page.isShown
+        dismissPopover()
+        page.discard()
+        if wasShown { controller.presentPageFailure() }
+    }
 }
 
 /// SwiftUI host for the popover, created once and reused.

@@ -54,6 +54,7 @@
 		0A00000000000000000000C4 /* ActivityLogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A00000000000000000000C5 /* ActivityLogTests.swift */; };
 		0A00000000000000000000C6 /* PageLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A00000000000000000000C7 /* PageLifecycleTests.swift */; };
 		0A00000000000000000000C8 /* FiddleControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A00000000000000000000C9 /* FiddleControllerTests.swift */; };
+		0A00000000000000000000CA /* PageLoadingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A00000000000000000000CB /* PageLoadingTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -114,6 +115,7 @@
 		0A00000000000000000000C5 /* ActivityLogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityLogTests.swift; sourceTree = "<group>"; };
 		0A00000000000000000000C7 /* PageLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageLifecycleTests.swift; sourceTree = "<group>"; };
 		0A00000000000000000000C9 /* FiddleControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiddleControllerTests.swift; sourceTree = "<group>"; };
+		0A00000000000000000000CB /* PageLoadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageLoadingTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -239,6 +241,7 @@
 				0A00000000000000000000B5 /* TestSupport.swift */,
 				0A00000000000000000000B7 /* ClickRecorderTests.swift */,
 				0A00000000000000000000C9 /* FiddleControllerTests.swift */,
+				0A00000000000000000000CB /* PageLoadingTests.swift */,
 				0A00000000000000000000C7 /* PageLifecycleTests.swift */,
 				0A00000000000000000000C5 /* ActivityLogTests.swift */,
 			);
@@ -401,6 +404,7 @@
 				0A00000000000000000000B4 /* TestSupport.swift in Sources */,
 				0A00000000000000000000B6 /* ClickRecorderTests.swift in Sources */,
 				0A00000000000000000000C8 /* FiddleControllerTests.swift in Sources */,
+				0A00000000000000000000CA /* PageLoadingTests.swift in Sources */,
 				0A00000000000000000000C6 /* PageLifecycleTests.swift in Sources */,
 				0A00000000000000000000C4 /* ActivityLogTests.swift in Sources */,
 			);

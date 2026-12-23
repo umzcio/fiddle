@@ -47,6 +47,8 @@ A surface's page is loaded when the surface is opened and unloaded 30 seconds
 after it is closed, because a loaded page keeps over 100 MB of WebKit processes
 alive. So nothing that should outlast a closed window may live only in the page:
 keep it in `FiddleController`, which replays it when a page sends `ready`.
+A page that cannot be loaded is dropped and reported in a native alert, and
+opening the surface again starts over, so a surface never waits for good.
 
 ## The bridge contract
 

@@ -13,9 +13,12 @@ import Foundation
 @MainActor
 final class PageLifecycle {
     /// Long enough that closing and reopening in one sitting never reloads.
-    static let unloadDelay: TimeInterval = 30
+    /// Tests shorten it.
+    static var unloadDelay: TimeInterval = 30
 
     private(set) var isLoaded = false
+    /// Whether the user has the surface open, or is waiting for it to open.
+    private(set) var isShown = false
     private var pendingUnload: DispatchWorkItem?
 
     private let isBusy: () -> Bool
@@ -39,18 +42,34 @@ final class PageLifecycle {
     }
 
     func surfaceShown() {
-        pendingUnload?.cancel()
-        pendingUnload = nil
+        isShown = true
+        cancelUnload()
         guard !isLoaded else { return }
         isLoaded = true
         load()
     }
 
     func surfaceHidden() {
+        isShown = false
         guard isLoaded, pendingUnload == nil else { return }
         let work = DispatchWorkItem { [weak self] in self?.unloadUnlessBusy() }
         pendingUnload = work
         schedule(Self.unloadDelay, work)
+    }
+
+    /// Let go of a page that failed, so that showing the surface again starts
+    /// over.
+    func discard() {
+        isShown = false
+        cancelUnload()
+        guard isLoaded else { return }
+        isLoaded = false
+        unload()
+    }
+
+    private func cancelUnload() {
+        pendingUnload?.cancel()
+        pendingUnload = nil
     }
 
     private func unloadUnlessBusy() {

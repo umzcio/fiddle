@@ -84,9 +84,16 @@ or its own reviewed change.
   them until fiddle quits, but saveConfig never writes them. Persisting them
   means a settings schema addition.
 
-- **Quitting from Click Sequencer relaunches into Macro Player.** Both
-  categories record lastMode "macro" and the restore map resolves it to the
-  Macro Player view. Cosmetic; distinguishing them needs a UI-only pref.
+- **Click Sequencer comes back as Macro Player.** Both categories record
+  lastMode "macro" and the restore map resolves it to the Macro Player view,
+  after a relaunch and after the window has been closed long enough for its
+  page to be unloaded. Cosmetic; distinguishing them needs a UI-only pref.
+
+- **Clear and then Record within 6 seconds loses the new recording.** Clear
+  in the Click Recorder only sends `clearRecording` once the Undo toast
+  expires, and by then that stops and discards the recording just started.
+  Record should finish a pending clear first. Found in the review of page
+  unloading (2026-12-22), not caused by it.
 
 ## Resolved since filing
 

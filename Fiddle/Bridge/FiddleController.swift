@@ -29,7 +29,7 @@ final class FiddleController {
         }
     }
 
-    private func broadcast(_ event: Event) {
+    func broadcast(_ event: Event) {
         // Logged here as well, for pages that are not loaded right now.
         switch event {
         case .log(let message, let level): activity.add(message, level: level)
@@ -214,6 +214,18 @@ final class FiddleController {
         }
     }
     private var presentingNotices = false
+
+    /// The window or the popover has no page to show. Everything fiddle draws
+    /// is in the page, its Quit button included, so this is a native alert.
+    func presentPageFailure() {
+        #if DEBUG
+        if store.isScratch { return }   // never block the XCTest host on a modal
+        #endif
+        let quit = alert(title: "fiddle could not open its window",
+                         text: "Quitting fiddle and opening it again usually fixes this. Until you quit, anything that is running keeps going and your hotkeys still work.",
+                         confirm: "Quit fiddle")
+        if quit { NSApp.terminate(nil) }
+    }
 
     /// A native alert. With `confirm`, it has that button plus Cancel and
     /// returns whether the user chose `confirm`.

@@ -83,4 +83,28 @@ final class PageLifecycleTests: XCTestCase {
         timers[1].work.perform()
         XCTAssertEqual(unloads, 1)
     }
+
+    func testADiscardedPageLoadsAgainOnTheNextShow() {
+        let page = makeLifecycle()
+        page.surfaceShown()
+        XCTAssertTrue(page.isShown)
+        page.discard()
+        XCTAssertEqual(unloads, 1)
+        XCTAssertFalse(page.isLoaded)
+        XCTAssertFalse(page.isShown)
+        page.surfaceShown()
+        XCTAssertEqual(loads, 2)
+    }
+
+    func testDiscardingAHiddenPageLeavesNoTimerForTheNextOne() {
+        let page = makeLifecycle()
+        page.surfaceShown()
+        page.surfaceHidden()
+        XCTAssertFalse(page.isShown)
+        page.discard()
+        page.surfaceShown()
+        timers[0].work.perform()
+        XCTAssertEqual(unloads, 1, "the old page's timer must not take the new page away")
+        XCTAssertTrue(page.isLoaded)
+    }
 }

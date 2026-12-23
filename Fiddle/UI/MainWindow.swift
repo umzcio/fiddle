@@ -184,6 +184,16 @@ final class MainWindowController: NSObject, BridgeHost {
         }
     }
 
+    /// An empty window could not even be closed, as its close button is in the
+    /// page, so it goes away and the next `show()` starts over.
+    func pageFailed() {
+        let wasShown = page.isShown
+        showWhenPageIsReady = false
+        window.orderOut(nil)
+        page.discard()
+        if wasShown { controller.presentPageFailure() }
+    }
+
     /// Re-measure the rendered web shell and resize + center the window to fit.
     /// Called on initial load and whenever the web layout changes size (e.g. the
     /// Simple/Advanced switch), via the `fit` window action.
