@@ -198,6 +198,50 @@ final class PageLoadingTests: XCTestCase {
         XCTAssertEqual(saved, 0)
     }
 
+    /// Real key presses are tried in a running copy: WebKit ignores these except
+    /// for what the page itself does with them.
+    private let press = """
+        var press = (on, key, repeat) => on.dispatchEvent(
+            new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true }));
+        var orb = document.querySelector('.miniorb.save'), dialog = document.getElementById('nameDialog');
+        var field = document.getElementById('nameField');
+
+        """
+
+    func testAReturnHeldDownNeitherAsksNorAnswers() async throws {
+        let bridge = try await openPage(.forTesting())
+        let wrong = try await bridge.webView.evaluateJavaScript(press + """
+            var wrong = [];
+            press(orb, 'Enter', true);
+            if (dialog.open) wrong.push('it asked');
+            press(orb, 'Enter', false);
+            if (!dialog.open) wrong.push('a new press did not ask');
+            if (press(field, 'Enter', true)) wrong.push('it answered');
+            if (!press(field, 'Enter', false)) wrong.push('a new press did not answer');
+            wrong.join(', ')
+            """) as? String
+        XCTAssertEqual(wrong, "")
+    }
+
+    func testAClickDoesNotLeaveTheKeyboardOnTheSaveOrb() async throws {
+        let bridge = try await openPage(.forTesting())
+        let focuses = try await bridge.webView.evaluateJavaScript("""
+            document.querySelector('.miniorb.save').dispatchEvent(
+                new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+            """) as? Bool
+        XCTAssertEqual(focuses, false, "the next Return would save another profile")
+    }
+
+    func testEscapeClosesTheQuestionWithoutAnAlertSound() async throws {
+        let bridge = try await openPage(.forTesting())
+        let result = try await bridge.webView.evaluateJavaScript(press + """
+            orb.click();
+            var unused = press(field, 'Escape', false);   // macOS plays the sound for a key nobody used
+            [dialog.open, unused]
+            """) as? [Bool]
+        XCTAssertEqual(result, [false, false])
+    }
+
     func testRenamingAMacro() async throws {
         let controller = FiddleController.forTesting()
         let bridge = try await openPage(controller)
@@ -210,6 +254,32 @@ final class PageLoadingTests: XCTestCase {
         try await eventually("the new macro is saved") { controller.store.settings.macros.map(\.name) == ["Macro 1"] }
         try await answer("Login", in: bridge)
         try await eventually("it is renamed") { controller.store.settings.macros.map(\.name) == ["Login"] }
+    }
+
+    func testUndoingADeletionAfterMakingANewOneKeepsBoth() async throws {
+        let controller = FiddleController.forTesting()
+        controller.store.setMacros([1, 2].map { Macro(id: "m\($0)", name: "Macro \($0)", steps: []) })
+        controller.store.setProfiles([1, 2].map { .forTesting(id: "p\($0)", name: "Profile \($0)") })
+        let bridge = try await openPage(controller)
+        let macros = try await bridge.webView.evaluateJavaScript("""
+            document.querySelector('.app[data-cat="sequencer"]').click();
+            selectMacro('m2');
+            document.getElementById('macroDel').click();
+            document.getElementById('macroNew').click();
+            document.getElementById('undoBtn').click();
+            state.macros.map(m => m.id + ' ' + m.name).join(', ')
+            """) as? String
+        XCTAssertEqual(macros, "m1 Macro 1, m2 Macro 2, m3 Macro 3")
+
+        let profiles = try await bridge.webView.evaluateJavaScript("""
+            document.querySelector('.app[data-cat="profiles"]').click();
+            document.querySelector('[data-delp="p2"]').click();
+            document.getElementById('profSave').click();
+            document.getElementById('nameField').form.requestSubmit();
+            document.getElementById('undoBtn').click();
+            state.profiles.map(p => p.id + ' ' + p.name).join(', ')
+            """) as? String
+        XCTAssertEqual(profiles, "p1 Profile 1, p2 Profile 2, p3 Profile 3")
     }
 
     func testAKeyBeingChosenIsNotTakenFromTheName() async throws {
@@ -229,30 +299,57 @@ final class PageLoadingTests: XCTestCase {
         }
     }
 
-    /// The gaps, in points, below the popover's flame and its Quit button, with
-    /// this many profiles and macros to list above them.
-    private func roomInPopover(listing count: Int) async throws -> [Double] {
+    /// What is left, in points, below the popover's flame, to the right of its
+    /// red panel, and below its list of profiles and macros with these names.
+    private func roomInPopover(listing names: [String]) async throws -> [String: Double] {
         let bridge = FiddleBridge(host: host, surface: "menubar")
         bridge.webView.frame = PopoverController(controller: .forTesting(), app: nil).view.frame
         let ready = host.ready
         try await eventually("the page is ready") { host.ready == ready + 1 }
-        let gaps = try await bridge.webView.evaluateJavaScript("""
+        let room = try await bridge.webView.evaluateJavaScript("""
             needsAccessibility = false;
-            state.profiles = state.macros = Array.from({length: \(count)}, (_, i) => ({id: 'x' + i, name: 'Profile ' + i}));
+            state.profiles = state.macros = \(names).map((name, i) => ({ id: 'x' + i, name }));
             viewMenubar(); applyBanner();
-            const bottom = id => document.getElementById(id).getBoundingClientRect().bottom;
-            [document.querySelector('.stage').getBoundingClientRect().bottom - bottom('startBtn'),
-             document.querySelector('.dock').getBoundingClientRect().top - bottom('mQuit')]
-            """) as? [Double]
-        return try XCTUnwrap(gaps)
+            const box = selector => document.querySelector(selector).getBoundingClientRect();
+            ({ below: box('.stage').bottom - box('#startBtn').bottom,
+               right: innerWidth - box('.stage').right,
+               list: box('.dock').top - box('#mQuit').bottom })
+            """) as? [String: Double]
+        return try XCTUnwrap(room)
     }
 
-    func testThePopoverKeepsItsFlameHoweverMuchItLists() async throws {
-        let one = try await roomInPopover(listing: 1)
-        XCTAssertGreaterThanOrEqual(one[0], 0, "the flame is cut off")
-        XCTAssertGreaterThanOrEqual(one[1], 0, "a list this short needs no scrolling")
-        let many = try await roomInPopover(listing: 12)
-        XCTAssertGreaterThanOrEqual(many[0], 0, "the flame is cut off")
+    func testThePopoverKeepsItsFlameWhateverItLists() async throws {
+        let oneEach = try await roomInPopover(listing: ["Work"])
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(oneEach["list"]), 0, "a list this short needs no scrolling")
+        for names in [["Work"], (1...12).map { "Profile \($0)" }, [String(repeating: "W", count: 60)]] {
+            let room = try await roomInPopover(listing: names)
+            for side in ["below", "right"] {
+                XCTAssertGreaterThanOrEqual(try XCTUnwrap(room[side]), 0, "the flame is cut off, listing \(names)")
+            }
+        }
+    }
+
+    func testALongNameLeavesRoomForItsButtons() async throws {
+        let controller = FiddleController.forTesting()
+        let bridge = try await openPage(controller)
+        _ = try await bridge.webView.evaluateJavaScript("document.querySelector('.miniorb.save').click(); true")
+        try await answer(String(repeating: "W", count: 80), in: bridge)
+        let wrong = try await bridge.webView.evaluateJavaScript("""
+            var box = selector => document.querySelector(selector).getBoundingClientRect();
+            var lines = selector => {
+                const text = document.createRange();
+                text.selectNodeContents(document.querySelector(selector));
+                return text.getClientRects().length;
+            };
+            var wrong = [];
+            document.querySelector('.app[data-cat="profiles"]').click();
+            if (box('[data-delp]').right > box('.reclist').right) wrong.push('Delete is out of sight');
+            if (lines('[data-apply]') > 1 || box('[data-apply]').top < box('[data-delp]').top) wrong.push('Apply is squeezed');
+            document.querySelector('[data-delp]').click();
+            if (lines('#undoBtn') > 1) wrong.push('Undo is squeezed');
+            wrong.join(', ')
+            """) as? String
+        XCTAssertEqual(wrong, "")
     }
 
     /// What the page sends about recordings, and does not deliver: recording

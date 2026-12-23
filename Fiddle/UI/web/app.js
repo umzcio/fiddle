@@ -394,7 +394,11 @@
   }
 
   // ---------- macros ----------
-  function macroId(){ return 'm' + (state.macros.reduce((n,m)=>Math.max(n, +(m.id||'m0').slice(1)||0),0) + 1); }
+  // The highest macro and profile numbers so far. Deleted ones count, because
+  // Undo can bring them back.
+  const lastId={ m:0, p:0 };
+  function noteIds(kind, list){ list.forEach(x=>{ lastId[kind]=Math.max(lastId[kind], +x.id.slice(1)||0); }); }
+  function macroId(){ return 'm'+(++lastId.m); }
   function selectedMacro(){ return state.macros.find(m=>m.id===state.selectedMacro) || state.macros[0] || null; }
   // The app remembers the selection for the session: this page is unloaded
   // soon after its window closes. Sent at once, not through persist(), which
@@ -585,7 +589,7 @@
     bind('mpTimes', v=>{r.times=+v||1; persist();});
   }
 
-  function profileId(){ return 'p' + (state.profiles.reduce((n,p)=>Math.max(n, +(p.id||'p0').slice(1)||0),0) + 1); }
+  function profileId(){ return 'p'+(++lastId.p); }
   function captureProfile(name){
     return { id:profileId(), name,
       // Reuse the wire builders so every numeric is rounded the same way a
@@ -622,13 +626,13 @@
   }
   // Shared by the Profiles view button and the dock save orb.
   function saveCurrentProfile(){
-    askName('Profile name', 'Profile '+(state.profiles.length+1), name=>{
+    askName('Profile name', 'Profile '+(lastId.p+1), name=>{
       state.profiles.push(captureProfile(name));
       send({type:'saveProfiles', profiles:state.profiles});
       if(state.cat==='profiles'){ viewProfiles(); applyBanner(); }
     });
   }
-  function applyProfiles(list){ state.profiles = Array.isArray(list)?list:[]; if(state.surface==='menubar'){ renderMenubar(); return; } if(state.cat==='profiles'){ viewProfiles(); applyBanner(); } }
+  function applyProfiles(list){ state.profiles = Array.isArray(list)?list:[]; noteIds('p', state.profiles); if(state.surface==='menubar'){ renderMenubar(); return; } if(state.cat==='profiles'){ viewProfiles(); applyBanner(); } }
 
   function clockTime(d){ return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n=>String(n).padStart(2,'0')).join(':'); }
   // Everything logged this session, sent when the page loads.
@@ -1010,6 +1014,13 @@
     field.value=field.placeholder=suggestion;
     field.form.onsubmit=e=>{ e.preventDefault(); dialog.close(); onName(field.value.trim() || suggestion); };
     document.getElementById('nameCancel').onclick=()=>dialog.close();
+    dialog.onkeydown=e=>{
+      // WebKit would close it too, but macOS plays the alert sound for a key
+      // the page did not use.
+      if(e.key==='Escape' && !e.isComposing){ e.preventDefault(); dialog.close(); }
+      // Still held down from opening the dialog, so not an answer.
+      if(e.key==='Enter' && e.repeat) e.preventDefault();
+    };
     dialog.showModal();
     field.select();
   }
@@ -1215,6 +1226,7 @@
 
   function applyMacros(list){
     state.macros = Array.isArray(list) ? list : [];
+    noteIds('m', state.macros);
     if(state.selectedMacro && !state.macros.find(m=>m.id===state.selectedMacro)) state.selectedMacro = null;
     if(state.surface==='menubar'){ renderMenubar(); return; }
     rerenderMacroViews();
@@ -1310,7 +1322,10 @@
     const save=document.querySelector('.miniorb.save');
     if(save){
       save.onclick=saveCurrentProfile;
-      save.addEventListener('keydown', e=>{ if(e.key==='Enter' || e.key===' '){ e.preventDefault(); save.click(); } });
+      // Like the real buttons, it does not take the keyboard when clicked. It
+      // would get it back after the naming, and the next Return would ask again.
+      save.onmousedown=e=>e.preventDefault();
+      save.addEventListener('keydown', e=>{ if(e.key==='Enter' || e.key===' '){ e.preventDefault(); if(!e.repeat) save.click(); } });
     }
   })();
 
