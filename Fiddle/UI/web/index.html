@@ -662,6 +662,18 @@
   </div>
 </div>
 
+<!-- Asks for the name of a profile or a macro. -->
+<dialog class="about-card" id="nameDialog" aria-labelledby="nameTitle">
+  <form>
+    <label id="nameTitle" for="nameField"></label>
+    <input class="field" id="nameField" autocomplete="off" spellcheck="false">
+    <div class="about-actions">
+      <button type="button" class="about-close" id="nameCancel">Cancel</button>
+      <button class="about-gh">Save</button>
+    </div>
+  </form>
+</dialog>
+
 
 <!-- ============ embedding overrides (borderless WKWebView host) ============ -->
 <style>
@@ -722,11 +734,19 @@
   .about-gh{background:linear-gradient(180deg,var(--ac-c1),var(--ac-c2))}
   .about-close{background:linear-gradient(180deg,#5b5f65,#2c2e32)}
 
-  /* Accessibility material signals: solidify the one translucent surface
+  /* Naming a profile or a macro: the About card, as a modal dialog. */
+  #nameDialog{margin:auto}   /* which the reset above took away */
+  #nameDialog::backdrop{background:rgba(10,12,16,.55)}
+  #nameDialog, #nameDialog::backdrop{transition:opacity 220ms var(--ease-out)}
+  @starting-style{ #nameDialog, #nameDialog::backdrop{opacity:0} }
+  #nameTitle{font-family:var(--font-disp);font-weight:700;font-size:17px}
+  #nameField{width:100%;margin:12px 0 16px}
+
+  /* Accessibility material signals: solidify the translucent surfaces
      under reduced transparency; strengthen the dialog edge under high
      contrast. */
   @media (prefers-reduced-transparency: reduce){
-    .about-overlay{background:rgba(10,12,16,.92)}
+    .about-overlay, #nameDialog::backdrop{background:rgba(10,12,16,.92)}
   }
   @media (prefers-contrast: more){
     .about-card{border:2px solid #1c2128}

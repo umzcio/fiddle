@@ -490,7 +490,13 @@
     const nw=document.getElementById('macroNew');
     if(nw) nw.onclick=()=>{ const id=macroId(); state.macros.push({id, name:'Macro '+id.slice(1), steps:[]}); selectMacro(id); saveMacros(); rerenderMacroViews(); };
     const ren=document.getElementById('macroRen');
-    if(ren) ren.onclick=()=>{ const m=selectedMacro(); if(!m) return; const name=prompt('Macro name', m.name); if(name){ m.name=name; saveMacros(); rerenderMacroViews(); } };
+    if(ren) ren.onclick=()=>{ const m=selectedMacro(); if(!m) return;
+      askName('Macro name', m.name, name=>{
+        // Found again, because saving replaces the whole list with the app's copy.
+        const named=state.macros.find(x=>x.id===m.id); if(!named) return;
+        named.name=name; saveMacros(); rerenderMacroViews();
+      });
+    };
     const dup=document.getElementById('macroDup');
     if(dup) dup.onclick=()=>{ const m=selectedMacro(); if(!m) return; const id=macroId(); state.macros.push({id, name:m.name+' copy', steps:JSON.parse(JSON.stringify(m.steps))}); selectMacro(id); saveMacros(); rerenderMacroViews(); };
     const del=document.getElementById('macroDel');
@@ -611,11 +617,11 @@
   }
   // Shared by the Profiles view button and the dock save orb.
   function saveCurrentProfile(){
-    const name=prompt('Profile name','Profile '+(state.profiles.length+1));
-    if(!name) return;
-    state.profiles.push(captureProfile(name));
-    send({type:'saveProfiles', profiles:state.profiles});
-    if(state.cat==='profiles'){ viewProfiles(); applyBanner(); }
+    askName('Profile name', 'Profile '+(state.profiles.length+1), name=>{
+      state.profiles.push(captureProfile(name));
+      send({type:'saveProfiles', profiles:state.profiles});
+      if(state.cat==='profiles'){ viewProfiles(); applyBanner(); }
+    });
   }
   function applyProfiles(list){ state.profiles = Array.isArray(list)?list:[]; if(state.surface==='menubar'){ renderMenubar(); return; } if(state.cat==='profiles'){ viewProfiles(); applyBanner(); } }
 
@@ -983,6 +989,22 @@
     state.inputMonitoring = !!(p && p.inputMonitoring);
     applyBanner();
     if(state.cat==='recorder'){ viewRecorder(); applyBanner(); }
+  }
+
+  // ---------- naming ----------
+  // Done in the page: WKWebView answers prompt() with null, without asking.
+  // A name left blank is the suggested one.
+  function askName(title, suggestion, onName){
+    // A keycap still waiting for a key would take the first letter typed.
+    // Escape is how either kind stops waiting.
+    document.dispatchEvent(new KeyboardEvent('keydown', {code:'Escape'}));
+    const dialog=document.getElementById('nameDialog'), field=document.getElementById('nameField');
+    document.getElementById('nameTitle').textContent=title;
+    field.value=field.placeholder=suggestion;
+    field.form.onsubmit=e=>{ e.preventDefault(); dialog.close(); onName(field.value.trim() || suggestion); };
+    document.getElementById('nameCancel').onclick=()=>dialog.close();
+    dialog.showModal();
+    field.select();
   }
 
   // ---------- undo toast (forgiveness for destructive one-click actions) ----------

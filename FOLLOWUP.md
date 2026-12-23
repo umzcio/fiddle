@@ -51,17 +51,6 @@ surgery but outside the findings being fixed.
   own storage key or file, is a schema migration and is not done. The cap
   bounds the problem meanwhile.
 
-## Adjacent issues spotted (not in the review findings)
-
-- **JS `prompt()` likely never works in the skin (profile naming).** Flagged
-  by the post-remediation verifier: no `WKUIDelegate` in the codebase
-  implements `runJavaScriptTextInputPanelWithPrompt`, and WKWebView
-  suppresses `prompt()` by default. The profile-save flow (Profiles view
-  button, and the dock orb wired by m19) calls `prompt('Profile name', ...)`
-  and would silently get null. Pre-existing, not introduced by this branch.
-  Fix options: implement the UIDelegate text-input panel on both bridges, or
-  replace the prompt with an in-DOM name field. Verify on a real run first.
-
 ## Deferred findings from the 2026-07-19 full audit
 
 Confirmed by the audit's adversarial verification but intentionally not
@@ -100,3 +89,9 @@ or its own reviewed change.
 - **PositionPicker can capture fiddle's own synthesized click as the pick.**
   Fixed on the audit-remediation branch (2026-07-19), commit `3271ccc`: the
   picker tap now checks `SyntheticEvents.userDataTag` like the recorder does.
+
+- **JS `prompt()` never worked in the skin (naming a profile or a macro).**
+  Fixed on the fix-naming-and-recorder-clear branch (2026-12-23). A real run
+  confirmed that WKWebView answers `prompt()` with null, so saving a profile
+  and renaming a macro did nothing. Both now ask in the page (`askName` in
+  `app.js`).

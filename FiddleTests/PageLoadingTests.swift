@@ -3,7 +3,7 @@ import XCTest
 @testable import Fiddle
 
 /// Real pages, on their own and in the window and the popover: when they are
-/// loaded and let go, and what happens to one that fails.
+/// loaded and let go, what happens to one that fails, and what using them does.
 @MainActor
 final class PageLoadingTests: XCTestCase {
 
@@ -145,6 +145,88 @@ final class PageLoadingTests: XCTestCase {
         XCTAssertEqual(controller.store.settings.jiggler.intervalSec, 77)
         XCTAssertEqual(controller.store.settings.macros.count, 1)
         XCTAssertTrue(controller.store.settings.recording.isEmpty)
+    }
+
+    // MARK: - Using it
+
+    private func openPage(_ controller: FiddleController) async throws -> FiddleBridge {
+        let bridge = FiddleBridge(host: host)
+        bridge.controller = controller
+        controller.addSink(bridge)
+        try await eventually("the page is ready") { host.ready == 1 }
+        return bridge
+    }
+
+    /// Answer the page's question as a user does: type, then press Return.
+    private func answer(_ name: String, in bridge: FiddleBridge) async throws {
+        _ = try await bridge.webView.evaluateJavaScript("""
+            document.execCommand('insertText', false, '\(name)');
+            document.activeElement.form?.requestSubmit(); true
+            """)
+    }
+
+    func testSavingAProfileAsksForItsName() async throws {
+        let controller = FiddleController.forTesting()
+        let bridge = try await openPage(controller)
+        let suggestion = try await bridge.webView.evaluateJavaScript("""
+            document.querySelector('.miniorb.save').click();
+            document.activeElement.value ?? 'nothing was asked'
+            """) as? String
+        XCTAssertEqual(suggestion, "Profile 1")
+        try await answer("Work", in: bridge)
+        try await eventually("typing replaced the suggestion, and it is saved") {
+            controller.store.settings.profiles.map(\.name) == ["Work"]
+        }
+    }
+
+    func testANameLeftBlankIsTheSuggestedOne() async throws {
+        let controller = FiddleController.forTesting()
+        let bridge = try await openPage(controller)
+        _ = try await bridge.webView.evaluateJavaScript("document.querySelector('.miniorb.save').click(); true")
+        try await answer("  ", in: bridge)
+        try await eventually("it is saved") { controller.store.settings.profiles.map(\.name) == ["Profile 1"] }
+    }
+
+    func testCancelingANameSavesNothing() async throws {
+        let bridge = try await openPage(.forTesting())
+        let saved = try await bridge.webView.evaluateJavaScript("""
+            document.querySelector('.miniorb.save').click();
+            document.getElementById('nameCancel').click();
+            const open = document.getElementById('nameDialog').open;
+            open ? 'still asking' : state.profiles.length
+            """) as? Int
+        XCTAssertEqual(saved, 0)
+    }
+
+    func testRenamingAMacro() async throws {
+        let controller = FiddleController.forTesting()
+        let bridge = try await openPage(controller)
+        _ = try await bridge.webView.evaluateJavaScript("""
+            document.querySelector('.app[data-cat="sequencer"]').click();
+            document.getElementById('macroNew').click();
+            document.getElementById('macroRen').click(); true
+            """)
+        // Which sends the page a new list, while it is asking.
+        try await eventually("the new macro is saved") { controller.store.settings.macros.map(\.name) == ["Macro 1"] }
+        try await answer("Login", in: bridge)
+        try await eventually("it is renamed") { controller.store.settings.macros.map(\.name) == ["Login"] }
+    }
+
+    func testAKeyBeingChosenIsNotTakenFromTheName() async throws {
+        let bridge = try await openPage(.forTesting())
+        for view in ["hotkeys", "clicker"] {
+            let typed = try await bridge.webView.evaluateJavaScript("""
+                state.device = 'keyboard';
+                document.querySelector('[data-cat="\(view)"]').click();
+                document.querySelector('#content .keycap').click();
+                document.querySelector('.miniorb.save').click();
+                var key = new KeyboardEvent('keydown', { code: 'KeyW', bubbles: true, cancelable: true });
+                var reached = document.activeElement.dispatchEvent(key);
+                document.getElementById('nameCancel').click();
+                reached
+                """) as? Bool
+            XCTAssertEqual(typed, true, "\(view) took the first letter")
+        }
     }
 
     // MARK: - Messages
