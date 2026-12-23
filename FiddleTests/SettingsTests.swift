@@ -181,11 +181,14 @@ final class SettingsTests: XCTestCase {
     }
 
     // A tampered blob must not carry markup into the page through a library id.
-    // The hostile entry is dropped like any other corrupt element.
+    // The hostile entry is dropped like any other corrupt element. So is one
+    // with no id, which "no macro chosen" would otherwise mean.
     func testHostileLibraryIdsAreDropped() throws {
         let blob = #"""
-        {"profiles":[{"id":"p1","name":"Good","device":"mouse"}, {"id":"\"><img src=x onerror=alert(1)>","name":"Bad","device":"mouse"}],
-         "macros":[{"id":"m1\" onmouseover=\"x","name":"Bad","steps":[]}, {"id":"m2","name":"Good","steps":[]}]}
+        {"profiles":[{"id":"p1","name":"Good","device":"mouse"}, {"id":"\"><img src=x onerror=alert(1)>","name":"Bad","device":"mouse"},
+                     {"id":"","name":"Bad"}, {"name":"Bad"}],
+         "macros":[{"id":"m1\" onmouseover=\"x","name":"Bad","steps":[]}, {"id":"m2","name":"Good","steps":[]},
+                   {"id":"","name":"Bad","steps":[]}, {"name":"Bad","steps":[]}]}
         """#
         let s = try JSONDecoder().decode(Settings.self, from: Data(blob.utf8))
         XCTAssertEqual(s.profiles.map(\.id), ["p1"])
@@ -739,6 +742,34 @@ final class SettingsSealTests: XCTestCase {
         store.confirmProfile("p1")
         store.setProfiles([captured])
         XCTAssertFalse(store.isUnverifiedProfile("p1"))
+    }
+
+    // Releases up to 1.1.4 could save two items under one id (delete, New,
+    // Undo). Confirming either would confirm both, and always the first runs.
+    func testItemsThatShareAnIdAreToldApart() {
+        let keys = SuiteKeyStore(defaults)
+        defaults.set(Data(#"""
+        {"macros":[{"id":"m1","name":"a"},{"id":"m1","name":"b"},{"id":"m2","name":"c"},{"id":"m1","name":"d"}],
+         "profiles":[{"id":"p1","name":"a"},{"id":"p1","name":"b"}]}
+        """#.utf8), forKey: "fiddle.settings.v1")
+        let store = SettingsStore(defaults: defaults, keys: keys)
+        XCTAssertEqual(store.settings.macros.map { $0.id + $0.name }, ["m1a", "m3b", "m2c", "m4d"])
+        XCTAssertEqual(store.settings.profiles.map { $0.id + $0.name }, ["p1a", "p2b"])
+        store.confirmMacro("m1")
+        store.confirmProfile("p1")
+        XCTAssertTrue(["m3", "m2", "m4"].allSatisfy(store.isUnverifiedMacro))
+        XCTAssertTrue(store.isUnverifiedProfile("p2"))
+        XCTAssertEqual(SettingsStore(defaults: defaults, keys: keys).settings, store.settings)
+    }
+
+    // As 1.1.5 saved them, sealed: still both unverified after they are told apart.
+    func testSealedItemsThatShareAnIdStayUnverified() {
+        let store = adoptedStore()
+        store.setMacros([store.settings.macros[0], Macro(id: "m9", name: "other", steps: [click11])])
+        let reloaded = SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults))
+        XCTAssertNil(reloaded.adoption)
+        XCTAssertEqual(reloaded.settings.macros.map(\.id), ["m9", "m1"])
+        XCTAssertTrue(reloaded.isUnverifiedMacro("m1"))
     }
 
     func testDeleteThenUndoKeepsTheFlag() {

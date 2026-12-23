@@ -95,8 +95,8 @@
     if(m==='antiAFK')  return { intervalSec: Math.round(Math.max(1, +state.antiafk.secs||1)), distancePx: Math.round(Math.max(1, +state.antiafk.dist||1)), keepAwake: !!state.antiafk.keepAwake };
     if(m==='recorder')  return { repeat: state.recorder.repeat, times: Math.round(Math.max(1, +state.recorder.times||1)) };
     if(m==='macro'){
-      const id = state.selectedMacro || (state.macros[0] && state.macros[0].id) || '';
-      return { macroId:id, repeat: state.macroRepeat.repeat, times: Math.round(Math.max(1, +state.macroRepeat.times||1)) };
+      const shown = selectedMacro();
+      return { macroId: shown ? shown.id : '', repeat: state.macroRepeat.repeat, times: Math.round(Math.max(1, +state.macroRepeat.times||1)) };
     }
     if(m==='keyboard') return keyboardConfig();
     return clickerConfig();
@@ -394,11 +394,19 @@
   }
 
   // ---------- macros ----------
-  // The highest macro and profile numbers so far. Deleted ones count, because
-  // Undo can bring them back.
-  const lastId={ m:0, p:0 };
-  function noteIds(kind, list){ list.forEach(x=>{ lastId[kind]=Math.max(lastId[kind], +x.id.slice(1)||0); }); }
-  function macroId(){ return 'm'+(++lastId.m); }
+  // Every macro (m1, m2, ...) and profile (p1, ...) id so far. Deleted ones
+  // count, because Undo can bring them back.
+  const usedIds=new Set();
+  function noteIds(list){ list.forEach(x=>usedIds.add(x.id)); }
+  // One more than the highest number so far. Stored ids need not be fiddle's
+  // own, so only plain numbers count, and a result in use is passed over.
+  function nextNumber(kind){
+    let n=1;
+    usedIds.forEach(id=>{ if(id[0]===kind && /^\d{1,9}$/.test(id.slice(1))) n=Math.max(n, +id.slice(1)+1); });
+    while(usedIds.has(kind+n)) n++;
+    return n;
+  }
+  function newId(kind){ const id=kind+nextNumber(kind); usedIds.add(id); return id; }
   function selectedMacro(){ return state.macros.find(m=>m.id===state.selectedMacro) || state.macros[0] || null; }
   // The app remembers the selection for the session: this page is unloaded
   // soon after its window closes. Sent at once, not through persist(), which
@@ -497,7 +505,7 @@
 
   function wireMacroLibraryButtons(){
     const nw=document.getElementById('macroNew');
-    if(nw) nw.onclick=()=>{ const id=macroId(); state.macros.push({id, name:'Macro '+id.slice(1), steps:[]}); selectMacro(id); saveMacros(); rerenderMacroViews(); };
+    if(nw) nw.onclick=()=>{ const id=newId('m'); state.macros.push({id, name:'Macro '+id.slice(1), steps:[]}); selectMacro(id); saveMacros(); rerenderMacroViews(); };
     const ren=document.getElementById('macroRen');
     if(ren) ren.onclick=()=>{ const m=selectedMacro(); if(!m) return;
       askName('Macro name', m.name, name=>{
@@ -507,7 +515,7 @@
       });
     };
     const dup=document.getElementById('macroDup');
-    if(dup) dup.onclick=()=>{ const m=selectedMacro(); if(!m) return; const id=macroId(); state.macros.push({id, name:m.name+' copy', steps:JSON.parse(JSON.stringify(m.steps))}); selectMacro(id); saveMacros(); rerenderMacroViews(); };
+    if(dup) dup.onclick=()=>{ const m=selectedMacro(); if(!m) return; const id=newId('m'); state.macros.push({id, name:m.name+' copy', steps:JSON.parse(JSON.stringify(m.steps))}); selectMacro(id); saveMacros(); rerenderMacroViews(); };
     const del=document.getElementById('macroDel');
     if(del) del.onclick=()=>{ const m=selectedMacro(); if(!m) return;
       const idx=state.macros.indexOf(m);
@@ -576,7 +584,7 @@
           <input class="field" id="mpTimes" value="${r.times}" aria-label="Number of times to repeat"><span class="hint">times (when Times is selected)</span></div>
       </div>`;
     const sel=document.getElementById('mpSel'); if(sel) sel.onchange=()=>{ selectMacro(sel.value); viewMacroPlayer(); applyBanner(); };
-    const dup=document.getElementById('mpDup'); if(dup) dup.onclick=()=>{ const mm=selectedMacro(); if(!mm) return; const id=macroId(); state.macros.push({id, name:mm.name+' copy', steps:JSON.parse(JSON.stringify(mm.steps))}); selectMacro(id); saveMacros(); rerenderMacroViews(); };
+    const dup=document.getElementById('mpDup'); if(dup) dup.onclick=()=>{ const mm=selectedMacro(); if(!mm) return; const id=newId('m'); state.macros.push({id, name:mm.name+' copy', steps:JSON.parse(JSON.stringify(mm.steps))}); selectMacro(id); saveMacros(); rerenderMacroViews(); };
     const del=document.getElementById('mpDel'); if(del) del.onclick=()=>{ const mm=selectedMacro(); if(!mm) return;
       const idx=state.macros.indexOf(mm);
       state.macros=state.macros.filter(x=>x.id!==mm.id);
@@ -589,9 +597,8 @@
     bind('mpTimes', v=>{r.times=+v||1; persist();});
   }
 
-  function profileId(){ return 'p'+(++lastId.p); }
   function captureProfile(name){
-    return { id:profileId(), name,
+    return { id:newId('p'), name,
       // Reuse the wire builders so every numeric is rounded the same way a
       // start/updateConfig payload is; hand-built shapes here leaked
       // fractional values that failed the Swift Int decode.
@@ -626,13 +633,13 @@
   }
   // Shared by the Profiles view button and the dock save orb.
   function saveCurrentProfile(){
-    askName('Profile name', 'Profile '+(lastId.p+1), name=>{
+    askName('Profile name', 'Profile '+nextNumber('p'), name=>{
       state.profiles.push(captureProfile(name));
       send({type:'saveProfiles', profiles:state.profiles});
       if(state.cat==='profiles'){ viewProfiles(); applyBanner(); }
     });
   }
-  function applyProfiles(list){ state.profiles = Array.isArray(list)?list:[]; noteIds('p', state.profiles); if(state.surface==='menubar'){ renderMenubar(); return; } if(state.cat==='profiles'){ viewProfiles(); applyBanner(); } }
+  function applyProfiles(list){ state.profiles = Array.isArray(list)?list:[]; noteIds(state.profiles); if(state.surface==='menubar'){ renderMenubar(); return; } if(state.cat==='profiles'){ viewProfiles(); applyBanner(); } }
 
   function clockTime(d){ return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n=>String(n).padStart(2,'0')).join(':'); }
   // Everything logged this session, sent when the page loads.
@@ -1226,7 +1233,7 @@
 
   function applyMacros(list){
     state.macros = Array.isArray(list) ? list : [];
-    noteIds('m', state.macros);
+    noteIds(state.macros);
     if(state.selectedMacro && !state.macros.find(m=>m.id===state.selectedMacro)) state.selectedMacro = null;
     if(state.surface==='menubar'){ renderMenubar(); return; }
     rerenderMacroViews();

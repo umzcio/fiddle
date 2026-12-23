@@ -90,9 +90,10 @@ final class FakeHotkeys: HotkeyRegistry {
 @MainActor
 final class FakeMac {
     let hotkeys = FakeHotkeys()
-    /// What the user has been asked, and how they answer.
+    /// What the user has been asked, and how they answer: they say no to
+    /// everything they can, which includes quitting, until a test says otherwise.
     private(set) var asked: [FiddleController.Question] = []
-    var answer: (FiddleController.Question) -> Bool = { _ in true }
+    var answer: (FiddleController.Question) -> Bool = { $0.confirm == nil }
 
     let permissions = Permissions()
     final class Permissions: PermissionsManager {

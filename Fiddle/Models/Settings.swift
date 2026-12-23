@@ -261,6 +261,26 @@ final class SettingsStore {
             log.error("settings seal key is unreadable; loading untrusted and not saving")
             if let own { adopt(own, as: .unverified) }
         }
+        separateSharedIDs()
+    }
+
+    /// Give every macro and profile an id of its own. Releases up to 1.1.4
+    /// could save two under one id (delete, New, Undo), and another program can
+    /// write them so. The page would show one while fiddle plays the other, and
+    /// confirming either would confirm both.
+    private func separateSharedIDs() {
+        func separate(_ ids: [String], _ kind: String, _ unverified: inout [String]) -> [String] {
+            var seen = Set<String>(), taken = Set(ids), number = 1
+            return ids.map { id in
+                guard !seen.insert(id).inserted else { return id }
+                while !taken.insert(kind + String(number)).inserted { number += 1 }
+                let own = kind + String(number)
+                if unverified.contains(id) { unverified.append(own) }
+                return own
+            }
+        }
+        for (i, id) in separate(settings.macros.map(\.id), "m", &trust.unverifiedMacros).enumerated() { settings.macros[i].id = id }
+        for (i, id) in separate(settings.profiles.map(\.id), "p", &trust.unverifiedProfiles).enumerated() { settings.profiles[i].id = id }
     }
 
     /// Load settings nobody can vouch for. They are kept, so nothing the user

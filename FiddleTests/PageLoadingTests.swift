@@ -282,6 +282,44 @@ final class PageLoadingTests: XCTestCase {
         XCTAssertEqual(profiles, "p1 Profile 1, p2 Profile 2, p3 Profile 3")
     }
 
+    // Another program can store any plain token as an id, also one that is not a
+    // number, or too large a one to count on from.
+    func testWhatIsMadeNextIsSavedWhateverTheStoredIds() async throws {
+        let stored = ["1e300", "9007199254740993", "Infinity", "999999999", "1000000000"]
+        let controller = FiddleController.forTesting()
+        controller.store.setMacros(stored.map { Macro(id: "m" + $0, name: $0, steps: []) })
+        controller.store.setProfiles(stored.map { .forTesting(id: "p" + $0, name: $0) })
+        let bridge = try await openPage(controller)
+        _ = try await bridge.webView.evaluateJavaScript("""
+            document.querySelector('.app[data-cat="sequencer"]').click();
+            for (let i = 0; i < 2; i++) document.getElementById('macroNew').click();
+            flushSaveMacros();
+            for (let i = 0; i < 2; i++) {
+                document.querySelector('.miniorb.save').click();
+                document.getElementById('nameField').form.requestSubmit();
+            }
+            true
+            """)
+        try await eventually("all of it is saved") {
+            controller.store.settings.macros.count == 7 && controller.store.settings.profiles.count == 7
+        }
+        XCTAssertEqual(Set(controller.store.settings.macros.map(\.id)).count, 7)
+        XCTAssertEqual(Set(controller.store.settings.profiles.map(\.id)).count, 7)
+    }
+
+    func testTheMacroPlayerStartsTheMacroItShows() async throws {
+        let bridge = try await openPage(.forTesting())
+        let result = try await bridge.webView.evaluateJavaScript("""
+            selectCat('macro');
+            fiddleEvent({ type: 'macros', list: [{ id: 'm1', name: 'First', steps: [] }, { id: '', name: 'Second', steps: [] }] });
+            document.getElementById('mpSel').value = '';
+            document.getElementById('mpSel').onchange();
+            var starts = currentConfig('macro').macroId;
+            [document.getElementById('mpSel').selectedOptions[0].textContent, state.macros.find(m => m.id === starts).name]
+            """) as? [String]
+        XCTAssertEqual(result, ["Second", "Second"])
+    }
+
     func testAKeyBeingChosenIsNotTakenFromTheName() async throws {
         let bridge = try await openPage(.forTesting())
         for view in ["hotkeys", "clicker"] {

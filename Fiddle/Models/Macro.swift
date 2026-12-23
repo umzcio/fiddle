@@ -29,9 +29,10 @@ struct Macro: Codable, Equatable {
 /// Macro and profile ids are opaque tokens (the page mints `m<N>` / `p<N>`).
 /// The page interpolates them into markup, so anything outside a plain token
 /// alphabet is rejected at decode time, from the settings blob or the bridge.
+/// So is an empty id, which a `MacroConfig` uses for "no macro".
 enum LibraryID {
     static func isValid(_ id: String) -> Bool {
-        id.count <= 64 && id.unicodeScalars.allSatisfy {
+        !id.isEmpty && id.count <= 64 && id.unicodeScalars.allSatisfy {
             ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0) || $0 == "_" || $0 == "-"
         }
     }
