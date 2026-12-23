@@ -8,7 +8,7 @@
   // ---------- view state (mirrors the form fields) ----------
   const state = {
     surface:'window',
-    cat:'home', running:false, simpleTab:'click',
+    cat:'home', advancedCat:'home', running:false, simpleTab:'click', // cat is 'simple' in Simple mode
     prefs:{ launchAtLogin:false, menuBarOnly:false, soundOnClick:false, skin:'red', interfaceMode:'advanced' },
     clicker:{ hrs:0, min:0, sec:0, ms:100, button:'Left', type:'Single', repeat:'until', times:50, pos:'current', x:640, y:480, rate:5, rateUnit:'minute' },
     jiggler:{ secs:30, dist:40, mode:'Zen', wake:true, idleOnly:true },
@@ -845,12 +845,14 @@
     const simple = mode==='simple';
     document.body.dataset.mode = simple ? 'simple' : 'advanced';
     if(simple){
+      // No category is on screen now, so nothing that arrives may draw one.
+      if(state.cat!=='simple'){ state.advancedCat=state.cat; state.cat='simple'; }
       document.getElementById('catTitle').innerHTML = 'Simple mode';
       document.getElementById('catSub').innerHTML = 'Auto Click and Jiggle';
       viewSimple();
       applyBanner();
     } else {
-      selectCat(state.cat || 'home');
+      selectCat(state.cat==='simple' ? state.advancedCat : state.cat);
     }
     const mt=document.getElementById('modeToggle');
     if(mt) mt.querySelectorAll('button').forEach(b=>{
@@ -1138,6 +1140,7 @@
     }
     if(state.surface==='menubar'){ renderMenubar(); return; }
     if(state.cat===mode && views[mode]) views[mode](); // re-render if showing this mode
+    if(state.cat==='simple'){ viewSimple(); applyBanner(); }
   }
 
   // Theme the whole UI by flipping the --ac-* CSS variables via a body attribute.

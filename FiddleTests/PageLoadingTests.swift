@@ -261,6 +261,30 @@ final class PageLoadingTests: XCTestCase {
         XCTAssertEqual(sent, "")
     }
 
+    private let groups = "[...document.querySelectorAll('#content h4')].map(h => h.textContent).join(', ')"
+
+    func testAWindowInSimpleModeOpensInIt() async throws {
+        let controller = FiddleController.forTesting()
+        controller.handle(.setPref(key: "interfaceMode", value: .string("simple")))
+        controller.handle(.setPref(key: "lastMode", value: .string("recorder")))
+        let bridge = try await openPage(controller)
+        let shown = try await bridge.webView.evaluateJavaScript(groups) as? String
+        XCTAssertEqual(shown, "Mode, Click Rate, Run")
+    }
+
+    func testSimpleModeShowsAChangeMadeInThePopover() async throws {
+        let controller = FiddleController.forTesting()
+        let bridge = try await openPage(controller)
+        _ = try await bridge.webView.evaluateJavaScript("selectCat('clicker'); setMode('simple'); true")
+        var clicker = controller.store.settings.clicker
+        clicker.rate = 7
+        controller.handle(.updateConfig(mode: .clicker, config: .clicker(clicker)), from: FakePage())
+        let shown = try await bridge.webView.evaluateJavaScript("\(groups) + ': ' + document.getElementById('sc-rate')?.value") as? String
+        XCTAssertEqual(shown, "Mode, Click Rate, Run: 7")
+        let advanced = try await bridge.webView.evaluateJavaScript("setMode('advanced'); \(groups)") as? String
+        XCTAssertEqual(advanced, "Click Interval, Click Options, Click Repeat, Cursor Position", "the view from before comes back")
+    }
+
     // MARK: - Messages
 
     func testACommandFiddleCannotReadIsInTheActivityLog() async throws {
