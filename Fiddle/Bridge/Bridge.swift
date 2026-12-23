@@ -47,7 +47,7 @@ final class FiddleBridge: NSObject {
     private let log = Logger(subsystem: "com.zapps.fiddle", category: "bridge")
 
     /// Built by hand, because `Bundle` remembers a file it once failed to find.
-    static let bundledIndex = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/web/index.html")
+    nonisolated static let bundledIndex = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/web/index.html")
 
     private let index: URL
     /// How many seconds the page may take to say `ready`. A fraction of one is
@@ -57,7 +57,7 @@ final class FiddleBridge: NSObject {
     private var lastDeath: Date?
 
     init(host: BridgeHost?, surface: String? = nil,
-         index: URL = FiddleBridge.bundledIndex, loadTimeout: Int = 30) {
+         index: URL = FiddleBridge.bundledIndex, loadTimeout: Int = 60) {
         self.host = host
         self.index = index
         self.loadTimeout = loadTimeout

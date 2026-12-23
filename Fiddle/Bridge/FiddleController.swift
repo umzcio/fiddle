@@ -223,14 +223,15 @@ final class FiddleController {
         #endif
         let quit = alert(title: "fiddle could not open its window",
                          text: "Quitting fiddle and opening it again usually fixes this. Until you quit, anything that is running keeps going and your hotkeys still work.",
-                         confirm: "Quit fiddle")
+                         confirm: "Quit fiddle", needsClick: true)
         if quit { NSApp.terminate(nil) }
     }
 
     /// A native alert. With `confirm`, it has that button plus Cancel and
-    /// returns whether the user chose `confirm`.
+    /// returns whether the user chose `confirm`. Return chooses it too, unless
+    /// it `needsClick`: a running auto-presser may be what is pressing Return.
     @discardableResult
-    private func alert(title: String, text: String, confirm: String? = nil) -> Bool {
+    private func alert(title: String, text: String, confirm: String? = nil, needsClick: Bool = false) -> Bool {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -240,6 +241,7 @@ final class FiddleController {
         // alert closed any other way reads as Cancel.
         alert.addButton(withTitle: confirm ?? "OK")
         if confirm != nil { alert.addButton(withTitle: "Cancel") }
+        if needsClick { alert.buttons[0].keyEquivalent = "" }
         return alert.runModal() == .alertFirstButtonReturn
     }
 

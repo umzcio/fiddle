@@ -91,6 +91,7 @@ final class PageLoadingTests: XCTestCase {
         for way in ways {
             window.show()
             try await eventually("the window opens") { window.window.isVisible }
+            XCTAssertTrue(window.window.firstResponder === window.bridge?.webView, "typing must reach a reloaded page too")
             way.close()
             try await eventually("closed by \(way.name), the page goes") { window.bridge == nil }
         }
@@ -102,6 +103,7 @@ final class PageLoadingTests: XCTestCase {
         let popover = PopoverController(controller: .forTesting(), app: nil)
         let panel = NSPanel(contentRect: popover.view.frame, styleMask: [.nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
+        panel.level = .popUpMenu   // a covered page does not draw
         panel.contentView?.addSubview(popover.view)
         XCTAssertNil(popover.bridge)
         panel.makeKeyAndOrderFront(nil)
