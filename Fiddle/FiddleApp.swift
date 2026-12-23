@@ -11,7 +11,7 @@ struct FiddleApp: App {
     var body: some Scene {
         MenuBarExtra {
             PopoverContainer(controller: appDelegate.controller, app: appDelegate)
-                .frame(width: 300, height: 322)
+                .frame(width: 300, height: 342)
         } label: {
             MenuLabel(state: menuState)
         }

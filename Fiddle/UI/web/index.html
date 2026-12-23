@@ -70,7 +70,8 @@
   body[data-mode="simple"] .shell { width:420px; }
 
   /* ===== menu-bar popover (mini fiddle): the shell fills the popover window,
-     content flows top-down, the dock (START + status) pins to the bottom ===== */
+     content flows top-down and scrolls if it must, the dock (START + status)
+     pins to the bottom ===== */
   body[data-surface="menubar"]{ padding:0; background:transparent; min-height:0; display:block; }
   body[data-surface="menubar"] .cats,
   body[data-surface="menubar"] .side,
@@ -86,9 +87,9 @@
   body[data-surface="menubar"] .topbar{ height:24px; }
   body[data-surface="menubar"] .logo{ font-size:19px; }
   body[data-surface="menubar"] .stage{ flex:1; display:flex; flex-direction:column; margin-top:5px; }
-  body[data-surface="menubar"] .body{ height:auto; flex:1; padding:6px 15px 0; }
-  body[data-surface="menubar"] .content{ background:none; display:flex; flex-direction:column; justify-content:center; }
-  body[data-surface="menubar"] .scroll{ position:relative; inset:auto; padding:0; overflow:visible; flex:none; }
+  body[data-surface="menubar"] .body{ height:auto; flex:1; min-height:0; padding:6px 15px 0; }
+  body[data-surface="menubar"] .content{ background:none; display:flex; flex-direction:column; }
+  body[data-surface="menubar"] .scroll{ position:relative; inset:auto; padding:0 0 4px; margin:auto 0; }
   body[data-surface="menubar"] .group{ margin:0 2px; }
   body[data-surface="menubar"] .group h4{ margin-bottom:5px; }
   body[data-surface="menubar"] .group + .group{ margin-top:10px; }

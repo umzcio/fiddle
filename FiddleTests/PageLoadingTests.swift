@@ -229,6 +229,32 @@ final class PageLoadingTests: XCTestCase {
         }
     }
 
+    /// The gaps, in points, below the popover's flame and its Quit button, with
+    /// this many profiles and macros to list above them.
+    private func roomInPopover(listing count: Int) async throws -> [Double] {
+        let bridge = FiddleBridge(host: host, surface: "menubar")
+        bridge.webView.frame = PopoverController(controller: .forTesting(), app: nil).view.frame
+        let ready = host.ready
+        try await eventually("the page is ready") { host.ready == ready + 1 }
+        let gaps = try await bridge.webView.evaluateJavaScript("""
+            needsAccessibility = false;
+            state.profiles = state.macros = Array.from({length: \(count)}, (_, i) => ({id: 'x' + i, name: 'Profile ' + i}));
+            viewMenubar(); applyBanner();
+            const bottom = id => document.getElementById(id).getBoundingClientRect().bottom;
+            [document.querySelector('.stage').getBoundingClientRect().bottom - bottom('startBtn'),
+             document.querySelector('.dock').getBoundingClientRect().top - bottom('mQuit')]
+            """) as? [Double]
+        return try XCTUnwrap(gaps)
+    }
+
+    func testThePopoverKeepsItsFlameHoweverMuchItLists() async throws {
+        let one = try await roomInPopover(listing: 1)
+        XCTAssertGreaterThanOrEqual(one[0], 0, "the flame is cut off")
+        XCTAssertGreaterThanOrEqual(one[1], 0, "a list this short needs no scrolling")
+        let many = try await roomInPopover(listing: 12)
+        XCTAssertGreaterThanOrEqual(many[0], 0, "the flame is cut off")
+    }
+
     /// What the page sends about recordings, and does not deliver: recording
     /// asks macOS for a permission.
     private func recordingCommands(after clicks: String, in bridge: FiddleBridge) async throws -> String? {

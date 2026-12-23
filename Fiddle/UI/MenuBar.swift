@@ -77,7 +77,7 @@ final class PopoverController: NSObject, BridgeHost {
     private let log = Logger(subsystem: "com.zapps.fiddle", category: "menubar")
 
     /// Stays in the panel; the page's web view goes inside it.
-    let view = PopoverHostView(frame: NSRect(x: 0, y: 0, width: 300, height: 322))
+    let view = PopoverHostView(frame: NSRect(x: 0, y: 0, width: 300, height: 342))
     private let controller: FiddleController
     private weak var app: AppDelegate?
     /// The page, while it is loaded.
