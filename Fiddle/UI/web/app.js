@@ -981,6 +981,7 @@
     // so the orb opens the Auto Clicker instead of starting it unseen.
     const isModeView={clicker:1, jiggler:1, wakelock:1, antiafk:1, recorder:1, sequencer:1, macro:1}[state.cat];
     if(state.surface!=='menubar' && state.prefs.interfaceMode!=='simple' && !isModeView){ selectCat('clicker', true); return; }
+    flushPersist();   // or it would come after the start, and after an alert about it
     const m=currentMode();
     const cfg=currentConfig(m);
     // Simple mode and the popover have no position controls and promise

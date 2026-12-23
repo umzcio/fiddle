@@ -422,6 +422,34 @@ final class PageLoadingTests: XCTestCase {
         XCTAssertEqual(sent, "")
     }
 
+    // An edit is sent a moment after it is made. One that came in after the
+    // alert would bring back the spot it did not mention.
+    func testAnEditMadeJustBeforeTheAlertDoesNotOutliveIt() async throws {
+        let mac = FakeMac()
+        let controller = FiddleController.forTesting(savedBlob: Data(#"""
+            {"clicker":{"position":"fixed","x":11,"y":22},"prefs":{"interfaceMode":"simple"}}
+            """#.utf8), on: mac)
+        controller.presentStartupNotices()
+        mac.answer = { _ in
+            RunLoop.main.run(until: Date() + 0.5)   // as long as a quick user needs
+            return true
+        }
+        let bridge = try await openPage(controller)
+        _ = try await bridge.webView.evaluateJavaScript("""
+            var rate = document.getElementById('sc-rate');
+            rate.value = 7;
+            rate.dispatchEvent(new Event('input', { bubbles: true }));
+            document.getElementById('startBtn').click(); true
+            """)
+        try await eventually("the alert is accepted") { !controller.store.isUnverifiedModeConfig(.clicker) }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(mac.asked.count, 2)
+        XCTAssertEqual(controller.store.settings.clicker.rate, 7)
+        XCTAssertEqual(controller.store.settings.clicker.position, .current)
+        let shown = try await bridge.webView.evaluateJavaScript("[state.clicker.pos, state.clicker.x, state.clicker.rate].join()") as? String
+        XCTAssertEqual(shown, "current,640,7")
+    }
+
     private let groups = "[...document.querySelectorAll('#content h4')].map(h => h.textContent).join(', ')"
 
     func testAWindowInSimpleModeOpensInIt() async throws {

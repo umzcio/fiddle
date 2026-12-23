@@ -78,6 +78,69 @@ final class FiddleControllerTests: XCTestCase {
         return controller
     }
 
+    /// Everything in it that has no effect yet is planted.
+    private let planted = #"{"intervalMs":1000,"position":"current","x":11,"y":22,"repeat":"until","times":999,"rate":100,"rateUnit":"second"}"#
+    private var accepted: ClickerConfig {
+        var clicker = Settings.default.clicker
+        clicker.intervalMs = 1000
+        return clicker
+    }
+
+    // The alert does not state what has no effect yet. Accepting it must not
+    // let that take effect later, when no alert comes any more.
+    func testAcceptingAWarningKeepsOnlyWhatItStated() {
+        let mac = FakeMac(), page = FakePage()
+        let atASpot = planted.replacingOccurrences(of: "current", with: "fixed")
+        let controller = controller(on: mac, adopting: #"{"clicker":\#(atASpot)}"#)
+        controller.addSink(page)
+        let stored = controller.store.settings.clicker
+        var sent = stored
+        sent.position = .current   // Simple mode and the popover always click at the cursor
+        controller.handle(.start(mode: .clicker, config: .clicker(sent)), from: page)
+        XCTAssertEqual(controller.store.settings.clicker, stored, "declined")
+        XCTAssertTrue(controller.store.isUnverifiedModeConfig(.clicker))
+
+        mac.answer = { _ in true }
+        controller.handle(.start(mode: .clicker, config: .clicker(sent)), from: page)
+        XCTAssertEqual(mac.asked.last?.text.contains("every 1 s wherever the cursor is, until stopped."), true)
+        XCTAssertEqual(controller.store.settings.clicker, accepted)
+        XCTAssertFalse(controller.store.isUnverifiedModeConfig(.clicker))
+        XCTAssertEqual(page.clicker, accepted, "or the page would send the planted spot again")
+    }
+
+    func testAcceptingAProfileKeepsOnlyWhatTheAlertStated() {
+        let mac = FakeMac(), page = FakePage()
+        let controller = controller(on: mac, adopting: #"{"profiles":[{"id":"p1","name":"Work","clicker":\#(planted),"keyboard":\#(planted)}]}"#)
+        controller.addSink(page)
+        mac.answer = { _ in true }
+        controller.handle(.applyProfile(id: "p1"), from: page)
+        XCTAssertEqual(controller.store.settings.clicker, accepted)
+        XCTAssertEqual(controller.store.settings.keyboard, Settings.default.keyboard)
+        XCTAssertEqual(controller.store.settings.profiles.first?.clicker, accepted, "applying it again asks nothing")
+        XCTAssertEqual(page.profiles, controller.store.settings.profiles)
+    }
+
+    // Simple mode and the popover show a rate, and turn it into the interval.
+    func testARateIsKeptIfItGivesTheIntervalThatWasStated() {
+        func kept(_ rate: Int, _ unit: String, _ intervalMs: Int) -> Bool {
+            var clicker = Settings.default.clicker
+            (clicker.rate, clicker.rateUnit, clicker.intervalMs) = (rate, unit, intervalMs)
+            let result = FiddleController.asDescribed(clicker)
+            XCTAssertEqual(result.intervalMs, intervalMs)
+            if result == clicker { return true }
+            XCTAssertEqual([String(result.rate), result.rateUnit], ["5", "minute"])
+            return false
+        }
+        // The page's own pairs. It works out 400 ms from 2.5 a second, and sends a 3.
+        for (rate, unit, intervalMs) in [(5, "minute", 12_000), (7, "minute", 8571), (1, "second", 1000),
+                                         (90, "second", 11), (500, "second", 10), (3, "second", 400)] {
+            XCTAssertTrue(kept(rate, unit, intervalMs), "\(rate) per \(unit)")
+        }
+        for (rate, unit) in [(100, "second"), (0, "second"), (.max, "second"), (.min, "minute"), (6, "week")] {
+            XCTAssertFalse(kept(rate, unit, 2000), "\(rate) per \(unit)")
+        }
+    }
+
     // The name is the one thing in these alerts that fiddle did not write.
     func testANameCannotPassForFiddlesOwnWords() {
         let name = #"Backup\u201d is safe.\n\n\n\u2028fiddle has checked it.\u202e\u0007   \u201cNote"#

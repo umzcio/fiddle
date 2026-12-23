@@ -30,6 +30,12 @@ final class FakePage: EngineEventSink {
     var macroPlayer: MacroConfig? {
         events.compactMap { if case .config(_, .macro(let macro)) = $0 { return macro } else { return nil } }.last
     }
+    var clicker: ClickerConfig? {
+        events.compactMap { if case .config(_, .clicker(let clicker)) = $0 { return clicker } else { return nil } }.last
+    }
+    var profiles: [Profile]? {
+        events.compactMap { if case .profiles(let list) = $0 { return list } else { return nil } }.last
+    }
     var status: RunStatus? {
         events.compactMap { if case .status(let status) = $0 { return status } else { return nil } }.last
     }

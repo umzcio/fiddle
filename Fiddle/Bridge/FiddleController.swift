@@ -282,24 +282,31 @@ final class FiddleController {
     }
 
     /// The saved item a start would run, if the user has not confirmed it since
-    /// it arrived in settings fiddle could not verify.
-    private func unverifiedItem(mode: AutomationMode, config: Config) -> (title: String, text: String, confirm: () -> Void)? {
+    /// it arrived in settings fiddle could not verify. Once confirmed, the start
+    /// goes by `config`, which may be less than it came with.
+    private func unverifiedItem(mode: AutomationMode, config: Config) -> (title: String, text: String, config: Config, confirm: () -> Void)? {
         switch (mode, config) {
         case (.macro, .macro(let mc)) where store.isUnverifiedMacro(mc.macroId):
             let name = store.settings.macros.first { $0.id == mc.macroId }?.name ?? ""
             return ("Play unverified macro?",
                     "This macro came from settings fiddle could not verify, so another program may have planted or changed it. Check its steps in the Macro Player before playing it.\n\nName: \(Self.shownName(name))",
-                    { [store] in store.confirmMacro(mc.macroId) })
+                    config, { [store] in store.confirmMacro(mc.macroId) })
         case (.recorder, _) where store.isRecordingUnverified:
             return ("Play unverified recording?",
                     "This recording came from settings fiddle could not verify, so another program may have planted or changed it. Check its steps in the Click Recorder before playing it.",
-                    { [store] in store.confirmRecording() })
+                    config, { [store] in store.confirmRecording() })
         case (_, _) where store.isUnverifiedModeConfig(mode):
             // Some surfaces show only part of a mode's settings, so the alert
-            // states every value this start would use.
+            // states every value this start would use, and the rest goes: also
+            // from the pages, which would send it again with the next edit.
+            let accepted = Self.asDescribed(config)
             return ("Start \(Self.modeLabel(mode)) with these settings?",
                     "These settings came from settings fiddle could not verify, so another program may have changed them:\n\n\(Self.describe(config))",
-                    { [store] in store.confirmModeConfigs([mode]) })
+                    accepted, { [self] in
+                        saveConfig(mode: mode, config: accepted)
+                        store.confirmModeConfigs([mode])
+                        broadcast(.config(mode: mode, config: accepted))
+                    })
         default:
             return nil
         }
@@ -355,6 +362,39 @@ final class FiddleController {
         }
     }
 
+    /// `config` with whatever `describe` leaves out, because it has no effect
+    /// now, back at its default. Accepting the description accepts only this.
+    static func asDescribed(_ config: Config) -> Config {
+        switch config {
+        case .clicker(let c):  return .clicker(asDescribed(c))
+        case .keyboard(let k): return .keyboard(asDescribed(k))
+        default:               return config
+        }
+    }
+
+    static func asDescribed(_ clicker: ClickerConfig) -> ClickerConfig {
+        let standard = Settings.default.clicker
+        var c = clicker
+        if c.position == .current { (c.x, c.y) = (standard.x, standard.y) }
+        if c.repeat == .until { c.times = standard.times }
+        // Simple mode and the popover go by the rate, so it has to be one that
+        // gives the interval. The page works that out before it rounds the rate.
+        func interval(at rate: Double) -> Double {
+            max(10, ((c.rateUnit == "second" ? 1000 : 60_000) / max(1, rate)).rounded())
+        }
+        let rate = Double(c.rate)
+        if !(interval(at: rate + 0.5)...interval(at: rate - 0.5)).contains(Double(c.intervalMs)) {
+            (c.rate, c.rateUnit) = (standard.rate, standard.rateUnit)
+        }
+        return c
+    }
+
+    static func asDescribed(_ keyboard: KeyboardConfig) -> KeyboardConfig {
+        var k = keyboard
+        if k.repeat == .until { k.times = Settings.default.keyboard.times }
+        return k
+    }
+
     /// Apply persisted prefs at launch (login-item state is owned by macOS, so
     /// it is not forced here; the dock/menu-bar policy and sound hook are).
     private func applyStartupPrefs() {
@@ -393,7 +433,7 @@ final class FiddleController {
                     break
                 }
                 item.confirm()
-                start(mode: mode, config: config, fromUI: false)
+                start(mode: mode, config: item.config, fromUI: false)
             } else {
                 start(mode: mode, config: config, fromUI: true)
             }
@@ -1013,7 +1053,7 @@ final class FiddleController {
     }
 
     private func applyProfile(_ id: String) {
-        guard let p = store.settings.profiles.first(where: { $0.id == id }) else {
+        guard var p = store.settings.profiles.first(where: { $0.id == id }) else {
             broadcast(.error(message: "That profile was not found."))
             return
         }
@@ -1027,7 +1067,11 @@ final class FiddleController {
             guard alert(title: "Apply unverified profile?",
                         text: "This profile came from settings fiddle could not verify, so another program may have planted or changed it. Applying it sets:\n\n\(values)\n\nName: \(Self.shownName(p.name))",
                         confirm: "Apply") else { return }
+            p.clicker = Self.asDescribed(p.clicker)
+            p.keyboard = Self.asDescribed(p.keyboard)
+            store.update { settings in settings.profiles = settings.profiles.map { $0.id == id ? p : $0 } }
             store.confirmProfile(id)
+            emitProfiles()
         }
         store.update { settings in
             settings.clicker = p.clicker
