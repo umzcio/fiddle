@@ -139,3 +139,63 @@ final class StoredHotkeyTests: XCTestCase {
         XCTAssertEqual(HotkeyManager.expectedTokens(trusted: ["startStop": "ctrl+KeyJ"])["startStop"], "ctrl+KeyJ")
     }
 }
+
+/// What macOS has registered, which is not always what is stored: any program
+/// can write the stored bindings, and the package loses track.
+@MainActor
+final class RegisteredHotkeyTests: XCTestCase {
+    private let mac = FakeMac()
+    private let panic = KeyboardShortcuts.Shortcut(.escape, modifiers: [.command])
+    private let systemAwake = Config.wakeLock(WakeLockConfig(keepDisplayAwake: false, keepSystemAwake: true))
+
+    func testPanicStillStopsARunAfterAnotherHotkeyWasGivenItsKeys() {
+        let controller = FiddleController.forTesting(on: mac)
+        defer { controller.handle(.stop) }
+        controller.handle(.start(mode: .wakeLock, config: systemAwake))
+        mac.hotkeys.overwrite(.startStop, with: panic)
+        XCTAssertEqual(mac.hotkeys.stored[.startStop], .init(.f6), "it is put back")
+        mac.hotkeys.press(panic)
+        XCTAssertEqual(controller.loadFakePage().status, .idle)
+    }
+
+    func testRebindingAHotkeyLeavesTheOthersWorking() {
+        let hotkeys = HotkeyManager(registry: mac.hotkeys)
+        hotkeys.register(trusted: nil)
+        mac.hotkeys.overwrite(.startStop, with: panic)
+        hotkeys.setShortcut(.init(.f8), for: .startStop)
+        XCTAssertTrue(mac.hotkeys.registered.isSuperset(of: mac.hotkeys.stored.values))
+    }
+
+    // Nobody has to interfere for this one: swap two keys, then reset.
+    func testResettingSwappedHotkeysLeavesBothWorking() {
+        let hotkeys = HotkeyManager(registry: mac.hotkeys)
+        hotkeys.register(trusted: ["startStop": "F7", "toggleJiggler": "F6"])
+        XCTAssertEqual(mac.hotkeys.stored[.startStop], .init(.f7))
+        hotkeys.resetToDefaults()
+        XCTAssertEqual(mac.hotkeys.stored[.startStop], .init(.f6))
+        XCTAssertTrue(mac.hotkeys.registered.isSuperset(of: mac.hotkeys.stored.values))
+    }
+
+    // An alert must not give another program the time to silence Panic, or be
+    // buried under more alerts.
+    func testHotkeysArePutBackWhileAnAlertIsOpenAndToldAboutAfterIt() {
+        let controller = FiddleController.forTesting(on: mac)
+        var open = 0
+        mac.answer = { [mac, panic] _ in
+            open += 1
+            defer { open -= 1 }
+            XCTAssertEqual(open, 1, "one alert at a time")
+            if mac.asked.count == 1 {
+                mac.hotkeys.overwrite(.panic, with: .init(.f9))
+                mac.hotkeys.overwrite(.toggleJiggler, with: .init(.f9))
+                XCTAssertEqual(mac.hotkeys.stored[.panic], panic)
+            }
+            return true
+        }
+        mac.hotkeys.overwrite(.startStop, with: .init(.f9))
+        for _ in 0..<20 { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(mac.asked.map { $0.text.components(separatedBy: ": ").last },
+                       ["Start / Stop.", "Panic, Toggle Jiggler."])
+        withExtendedLifetime(controller) {}
+    }
+}

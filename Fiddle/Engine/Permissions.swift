@@ -12,7 +12,7 @@ import ApplicationServices
 import IOKit.hid
 
 @MainActor
-final class PermissionsManager {
+class PermissionsManager {
 
     /// Whether the process is trusted for the Accessibility API.
     /// - Parameter promptIfNeeded: when true, macOS shows its "open System

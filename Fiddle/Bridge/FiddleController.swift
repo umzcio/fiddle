@@ -52,16 +52,31 @@ final class FiddleController {
         if let sink { sink.emit(event) } else { broadcast(event) }
     }
 
+    /// Everything that reaches the Mac or the user. Tests replace the parts
+    /// they need to: a real click in a test would land on somebody's screen.
+    @MainActor
+    struct Parts {
+        var permissions = PermissionsManager()
+        var hotkeys = HotkeyManager()
+        var clickEngine = ClickEngine()
+        var jiggleEngine = JiggleEngine()
+        var playbackEngine = PlaybackEngine()
+        var keyEngine = KeyEngine()
+        /// Shows an alert until it is answered. True for its first button.
+        var ask: ((Question) -> Bool)?
+    }
+
     let store: SettingsStore
-    private let permissions = PermissionsManager()
-    private let clickEngine = ClickEngine()
-    private let jiggleEngine = JiggleEngine()
+    private let permissions: PermissionsManager
+    private let clickEngine: ClickEngine
+    private let jiggleEngine: JiggleEngine
     private let wakeLockEngine = WakeLockEngine()
     private let antiAFKEngine = AntiAFKEngine()
     private let clickRecorder = ClickRecorder()
-    private let playbackEngine = PlaybackEngine()
-    private let keyEngine = KeyEngine()
-    private let hotkeys = HotkeyManager()
+    private let playbackEngine: PlaybackEngine
+    private let keyEngine: KeyEngine
+    private let hotkeys: HotkeyManager
+    private let ask: ((Question) -> Bool)?
     private let picker = PositionPicker()
     private let clickSound = ClickSound()
 
@@ -135,8 +150,16 @@ final class FiddleController {
     /// The alert stays pending until the user clicks its OK button.
     private var startupNoticesPending = false
 
-    init(store: SettingsStore = SettingsStore()) {
+    init(store: SettingsStore = SettingsStore(), parts: Parts? = nil) {
+        let parts = parts ?? Parts()
         self.store = store
+        permissions = parts.permissions
+        hotkeys = parts.hotkeys
+        clickEngine = parts.clickEngine
+        jiggleEngine = parts.jiggleEngine
+        playbackEngine = parts.playbackEngine
+        keyEngine = parts.keyEngine
+        ask = parts.ask
         self.lastMode = AutomationMode(rawValue: store.settings.prefs.lastMode) ?? .clicker
         // The !isRunning guard drops stale completions: a bounded run's
         // finished Task can land on the main actor after a stop+restart of the
@@ -204,7 +227,7 @@ final class FiddleController {
     /// loads, and before any start from the UI, while still unacknowledged.
     func presentStartupNotices() {
         #if DEBUG
-        if store.isScratch { return }   // never block the XCTest host on a modal
+        if store.isScratch, ask == nil { return }   // never block the XCTest host on a modal
         #endif
         guard startupNoticesPending, !presentingNotices else { return }
         presentingNotices = true
@@ -219,7 +242,7 @@ final class FiddleController {
     /// is in the page, its Quit button included, so this is a native alert.
     func presentPageFailure() {
         #if DEBUG
-        if store.isScratch { return }   // never block the XCTest host on a modal
+        if store.isScratch, ask == nil { return }   // never block the XCTest host on a modal
         #endif
         let quit = alert(title: "fiddle could not open its window",
                          text: "Quitting fiddle and opening it again usually fixes this. Until you quit, anything that is running keeps going and your hotkeys still work.",
@@ -227,21 +250,34 @@ final class FiddleController {
         if quit { NSApp.terminate(nil) }
     }
 
-    /// A native alert. With `confirm`, it has that button plus Cancel and
-    /// returns whether the user chose `confirm`. Return chooses it too, unless
-    /// it `needsClick`: a running auto-presser may be what is pressing Return.
+    /// What an alert says. With `confirm`, it has that button plus Cancel;
+    /// without, just OK. Return chooses the first button, unless it
+    /// `needsClick`: a running auto-presser may be what is pressing Return.
+    struct Question: Equatable {
+        var title: String
+        var text: String
+        var confirm: String?
+        var needsClick = false
+    }
+
+    /// Returns whether the user chose the first button.
     @discardableResult
     private func alert(title: String, text: String, confirm: String? = nil, needsClick: Bool = false) -> Bool {
+        let question = Question(title: title, text: text, confirm: confirm, needsClick: needsClick)
+        return ask?(question) ?? Self.showAlert(question)
+    }
+
+    private static func showAlert(_ question: Question) -> Bool {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = title
-        alert.informativeText = text
+        alert.messageText = question.title
+        alert.informativeText = question.text
         // An explicit first button, so only a real click on it counts: an
         // alert closed any other way reads as Cancel.
-        alert.addButton(withTitle: confirm ?? "OK")
-        if confirm != nil { alert.addButton(withTitle: "Cancel") }
-        if needsClick { alert.buttons[0].keyEquivalent = "" }
+        alert.addButton(withTitle: question.confirm ?? "OK")
+        if question.confirm != nil { alert.addButton(withTitle: "Cancel") }
+        if question.needsClick { alert.buttons[0].keyEquivalent = "" }
         return alert.runModal() == .alertFirstButtonReturn
     }
 
@@ -619,10 +655,29 @@ final class FiddleController {
         let changed = hotkeys.reconcile(trusted: store.trust.bindings)
         guard !changed.isEmpty else { return true }
         emitHotkeys()
-        let message = Self.hotkeysPutBackMessage(changed)
-        broadcast(.error(message: message))
-        alert(title: "Hotkeys were changed", text: message)
+        broadcast(.error(message: Self.hotkeysPutBackMessage(changed)))
+        tellHotkeysWerePutBack(changed)
         return false
+    }
+
+    /// Put back since the user was last told.
+    private var untoldHotkeys: [HotkeyAction] = []
+
+    /// One alert for everything put back so far, from the run loop, so that it
+    /// waits for any other alert to close. Until then fiddle keeps putting
+    /// back whatever is changed.
+    private func tellHotkeysWerePutBack(_ actions: [HotkeyAction]) {
+        let isWaiting = !untoldHotkeys.isEmpty
+        untoldHotkeys += actions.filter { !untoldHotkeys.contains($0) }
+        guard !isWaiting else { return }
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let message = Self.hotkeysPutBackMessage(self.untoldHotkeys)
+                self.untoldHotkeys = []
+                self.alert(title: "Hotkeys were changed", text: message)
+            }
+        }
     }
 
     private func setHotkey(action: HotkeyAction, combo: String) {

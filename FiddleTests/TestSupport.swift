@@ -1,3 +1,4 @@
+import KeyboardShortcuts
 import XCTest
 @testable import Fiddle
 
@@ -37,20 +38,93 @@ final class FakePage: EngineEventSink {
     }
 }
 
-extension FiddleController {
-    /// Controllers observe the hotkey bindings for the life of the process, as
-    /// the app's own does, so the ones made for tests are never let go.
-    private static var keptAlive: [FiddleController] = []
+/// The KeyboardShortcuts package (2.4.0) without its effects but with its
+/// catch: storing a shortcut unregisters the one stored before it, even when
+/// another action uses that one too.
+@MainActor
+final class FakeHotkeys: HotkeyRegistry {
+    typealias Name = KeyboardShortcuts.Name
+    typealias Shortcut = KeyboardShortcuts.Shortcut
 
+    private(set) var stored: [Name: Shortcut] = [:]
+    private(set) var registered: Set<Shortcut> = []
+    private var actions: [Name: () -> Void] = [:]
+    private var onChange: (() -> Void)?
+
+    init() {
+        for action in HotkeyAction.allCases {
+            let name = HotkeyManager.name(for: action)
+            stored[name] = name.defaultShortcut
+        }
+    }
+
+    func shortcut(for name: Name) -> Shortcut? { stored[name] }
+    func setShortcut(_ shortcut: Shortcut?, for name: Name) {
+        if let old = stored[name] { registered.remove(old) }
+        if let shortcut { registered.insert(shortcut) }
+        stored[name] = shortcut
+    }
+    func registerStored(_ names: [Name]) { registered.formUnion(names.compactMap { stored[$0] }) }
+    func onKeyDown(for name: Name, action: @escaping () -> Void) {
+        actions[name] = action
+        registerStored([name])
+    }
+    func observe(_ names: [Name], onChange: @escaping @MainActor () -> Void) { self.onChange = onChange }
+
+    /// Another program writes fiddle's defaults.
+    func overwrite(_ name: Name, with shortcut: Shortcut) {
+        stored[name] = shortcut
+        onChange?()
+    }
+
+    /// macOS reports a key only while it is registered, and the package then
+    /// runs every action it is stored for.
+    func press(_ shortcut: Shortcut) {
+        guard registered.contains(shortcut) else { return }
+        for (name, action) in actions where stored[name] == shortcut { action() }
+    }
+}
+
+/// The Mac and its user, as far as a controller can tell. Nothing a controller
+/// does here clicks, types, asks for a permission or opens an alert.
+@MainActor
+final class FakeMac {
+    let hotkeys = FakeHotkeys()
+    /// What the user has been asked, and how they answer.
+    private(set) var asked: [FiddleController.Question] = []
+    var answer: (FiddleController.Question) -> Bool = { _ in true }
+
+    let permissions = Permissions()
+    final class Permissions: PermissionsManager {
+        var accessibility = false
+        override func accessibilityTrusted(promptIfNeeded: Bool) -> Bool { accessibility }
+        override func inputMonitoringGranted() -> Bool { false }
+    }
+
+    var parts: FiddleController.Parts {
+        .init(permissions: permissions,
+              hotkeys: HotkeyManager(registry: hotkeys),
+              clickEngine: ClickEngine(poster: RecordingClickPoster()),
+              jiggleEngine: JiggleEngine(mover: RecordingMover()),
+              playbackEngine: PlaybackEngine(poster: RecordingPoster()),
+              keyEngine: KeyEngine(poster: RecordingKeyPoster()),
+              ask: { [self] question in
+                  asked.append(question)
+                  return answer(question)
+              })
+    }
+}
+
+extension FiddleController {
     /// A controller on throwaway settings, or on `savedBlob` as if saved earlier.
-    static func forTesting(savedBlob: Data? = nil) -> FiddleController {
+    static func forTesting(savedBlob: Data? = nil, on mac: FakeMac? = nil) -> FiddleController {
         let suite = "FiddleControllerTests"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         if let savedBlob { defaults.set(savedBlob, forKey: "fiddle.settings.v1") }
-        let controller = FiddleController(store: SettingsStore(defaults: defaults, keys: EphemeralSettingsKey(), isScratch: true))
+        let controller = FiddleController(store: SettingsStore(defaults: defaults, keys: EphemeralSettingsKey(), isScratch: true),
+                                          parts: (mac ?? FakeMac()).parts)
         defaults.removePersistentDomain(forName: suite)
-        keptAlive.append(controller)
         return controller
     }
 

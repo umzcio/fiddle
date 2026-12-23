@@ -19,8 +19,59 @@ extension KeyboardShortcuts.Name {
     static let panic = Self("panic", default: .init(.escape, modifiers: [.command]))
 }
 
+/// The part of the KeyboardShortcuts package that fiddle uses. Tests replace it,
+/// because the package's bindings are the user's real ones there too.
+@MainActor
+protocol HotkeyRegistry: AnyObject {
+    func shortcut(for name: KeyboardShortcuts.Name) -> KeyboardShortcuts.Shortcut?
+    func setShortcut(_ shortcut: KeyboardShortcuts.Shortcut?, for name: KeyboardShortcuts.Name)
+    /// Register the shortcut stored for each name with macOS, if it is not.
+    func registerStored(_ names: [KeyboardShortcuts.Name])
+    func onKeyDown(for name: KeyboardShortcuts.Name, action: @escaping () -> Void)
+    /// Call `onChange` whenever a stored shortcut changes, including writes by
+    /// other processes (KVO on the defaults reports those).
+    func observe(_ names: [KeyboardShortcuts.Name], onChange: @escaping @MainActor () -> Void)
+}
+
+@MainActor
+final class PackageHotkeys: HotkeyRegistry {
+    private var observer: StoredShortcutObserver?
+
+    func shortcut(for name: KeyboardShortcuts.Name) -> KeyboardShortcuts.Shortcut? { KeyboardShortcuts.getShortcut(for: name) }
+    func setShortcut(_ shortcut: KeyboardShortcuts.Shortcut?, for name: KeyboardShortcuts.Name) { KeyboardShortcuts.setShortcut(shortcut, for: name) }
+    func registerStored(_ names: [KeyboardShortcuts.Name]) { KeyboardShortcuts.enable(names) }
+    func onKeyDown(for name: KeyboardShortcuts.Name, action: @escaping () -> Void) { KeyboardShortcuts.onKeyDown(for: name, action: action) }
+
+    func observe(_ names: [KeyboardShortcuts.Name], onChange: @escaping @MainActor () -> Void) {
+        let observer = StoredShortcutObserver(onChange: onChange)
+        for name in names {
+            UserDefaults.standard.addObserver(observer, forKeyPath: "KeyboardShortcuts_\(name.rawValue)", options: [.new], context: nil)
+        }
+        self.observer = observer
+    }
+}
+
+private final class StoredShortcutObserver: NSObject {
+    private let onChange: @MainActor () -> Void
+    init(onChange: @escaping @MainActor () -> Void) { self.onChange = onChange }
+
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        let onChange = self.onChange
+        // Through the run loop: an open alert can hold up the main queue.
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+            MainActor.assumeIsolated { onChange() }
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+}
+
 @MainActor
 final class HotkeyManager {
+    private let registry: HotkeyRegistry
+    private static let names = HotkeyAction.allCases.map(name)
+
+    init(registry: HotkeyRegistry? = nil) { self.registry = registry ?? PackageHotkeys() }
+
     var onStartStop: (() -> Void)?
     var onToggleJiggler: (() -> Void)?
     var onPickPosition: (() -> Void)?
@@ -68,17 +119,23 @@ final class HotkeyManager {
     func reconcile(trusted: [String: String]?) -> [HotkeyAction] {
         let changed = Self.actionsToReset(current: { shortcut(for: $0) }, trusted: trusted)
         for action in changed {
-            KeyboardShortcuts.setShortcut(Self.expectedBinding(for: action, trusted: trusted), for: Self.name(for: action))
+            registry.setShortcut(Self.expectedBinding(for: action, trusted: trusted), for: Self.name(for: action))
         }
+        registerAll()
         return changed
     }
 
+    /// Has to follow every change. Storing a binding unregisters the one it
+    /// replaces, even when that is another action's too, so putting back a
+    /// hotkey that had been given Panic's keys used to switch Panic off.
+    private func registerAll() { registry.registerStored(Self.names) }
+
     func register(trusted: [String: String]?) {
         resetActions = reconcile(trusted: trusted)
-        KeyboardShortcuts.onKeyDown(for: .startStop) { [weak self] in self?.onStartStop?() }
-        KeyboardShortcuts.onKeyDown(for: .toggleJiggler) { [weak self] in self?.onToggleJiggler?() }
-        KeyboardShortcuts.onKeyDown(for: .pickPosition) { [weak self] in self?.onPickPosition?() }
-        KeyboardShortcuts.onKeyDown(for: .panic) { [weak self] in self?.onPanic?() }
+        registry.onKeyDown(for: .startStop) { [weak self] in self?.onStartStop?() }
+        registry.onKeyDown(for: .toggleJiggler) { [weak self] in self?.onToggleJiggler?() }
+        registry.onKeyDown(for: .pickPosition) { [weak self] in self?.onPickPosition?() }
+        registry.onKeyDown(for: .panic) { [weak self] in self?.onPanic?() }
     }
 
     /// The package shortcut name backing a given action.
@@ -91,18 +148,12 @@ final class HotkeyManager {
         }
     }
 
-    /// Call `onChange` on the main actor whenever a stored binding changes,
-    /// including writes by other processes (KVO on the defaults reports
-    /// those). The package reads the stored value on every key press, so an
-    /// outside write would otherwise retarget or silence a hotkey mid-session.
+    /// Call `onChange` on the main actor whenever a stored binding changes. The
+    /// package reads the stored value on every key press, so an outside write
+    /// would otherwise retarget or silence a hotkey mid-session.
     func observeStoredBindings(_ onChange: @escaping @MainActor () -> Void) {
-        let observer = StoredBindingObserver(onChange: onChange)
-        for action in HotkeyAction.allCases {
-            UserDefaults.standard.addObserver(observer, forKeyPath: "KeyboardShortcuts_\(Self.name(for: action).rawValue)", options: [.new], context: nil)
-        }
-        bindingObserver = observer
+        registry.observe(Self.names, onChange: onChange)
     }
-    private var bindingObserver: StoredBindingObserver?
 
     /// Every bound action as a combo token keyed by action raw value: the
     /// shape the web keycaps use.
@@ -119,26 +170,18 @@ final class HotkeyManager {
     /// Rebind an action. The package persists this and updates the live binding
     /// for the handler already registered in `register()`.
     func setShortcut(_ shortcut: KeyboardShortcuts.Shortcut, for action: HotkeyAction) {
-        KeyboardShortcuts.setShortcut(shortcut, for: Self.name(for: action))
+        registry.setShortcut(shortcut, for: Self.name(for: action))
+        registerAll()
     }
 
     /// The currently bound shortcut for an action, if any.
     func shortcut(for action: HotkeyAction) -> KeyboardShortcuts.Shortcut? {
-        KeyboardShortcuts.getShortcut(for: Self.name(for: action))
+        registry.shortcut(for: Self.name(for: action))
     }
 
     /// Restore every binding to the defaults declared above.
     func resetToDefaults() {
-        KeyboardShortcuts.reset(.startStop, .toggleJiggler, .pickPosition, .panic)
-    }
-}
-
-private final class StoredBindingObserver: NSObject {
-    private let onChange: @MainActor () -> Void
-    init(onChange: @escaping @MainActor () -> Void) { self.onChange = onChange }
-
-    override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
-        let onChange = self.onChange
-        DispatchQueue.main.async { MainActor.assumeIsolated { onChange() } }
+        for name in Self.names { registry.setShortcut(name.defaultShortcut, for: name) }
+        registerAll()
     }
 }
