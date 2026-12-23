@@ -42,6 +42,21 @@ final class FiddleControllerTests: XCTestCase {
         XCTAssertNil(other.macroPlayer, "the other surface has its own macro buttons")
     }
 
+    /// The start hotkey runs the last mode, and the window shows the applied
+    /// profile's device, so the two have to agree.
+    func testAnAppliedProfileAimsTheHotkeyAtItsDevice() {
+        let controller = FiddleController.forTesting()
+        controller.handle(.saveProfiles(profiles: ["mouse", "keyboard"].map { .forTesting(id: $0, name: $0, device: $0) }))
+        func lastMode(from mode: String, applying profile: String) -> String {
+            controller.handle(.setPref(key: "lastMode", value: .string(mode)))
+            controller.handle(.applyProfile(id: profile))
+            return controller.store.settings.prefs.lastMode
+        }
+        XCTAssertEqual(lastMode(from: "keyboard", applying: "mouse"), "clicker")
+        XCTAssertEqual(lastMode(from: "clicker", applying: "keyboard"), "keyboard")
+        XCTAssertEqual(lastMode(from: "jiggler", applying: "mouse"), "jiggler", "the device only matters to these two")
+    }
+
     func testAPageThatLoadsMidRunShowsRunning() {
         let controller = FiddleController.forTesting()
         // Wake Lock is the one mode that runs without a permission. It never

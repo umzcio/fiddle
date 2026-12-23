@@ -955,6 +955,11 @@ final class FiddleController {
             settings.keyboard = p.keyboard
             settings.prefs.device = p.device
         }
+        // The start hotkey follows the window, where the device decides between
+        // these two modes. A run in progress stays the last mode.
+        if status != .running, lastMode == .clicker || lastMode == .keyboard {
+            setLastMode(p.device == "keyboard" ? .keyboard : .clicker)
+        }
         // Re-push so the UI reflects the applied profile.
         broadcast(.config(mode: .clicker, config: .clicker(p.clicker)))
         broadcast(.config(mode: .jiggler, config: .jiggler(p.jiggler)))

@@ -61,3 +61,11 @@ extension FiddleController {
         return page
     }
 }
+
+extension Profile {
+    static func forTesting(id: String, name: String, device: String = "mouse") -> Profile {
+        let s = Settings.default
+        return Profile(id: id, name: name, clicker: s.clicker, jiggler: s.jiggler, wakeLock: s.wakeLock,
+                       antiAFK: s.antiAFK, keyboard: s.keyboard, device: device)
+    }
+}
