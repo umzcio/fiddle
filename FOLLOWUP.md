@@ -78,6 +78,18 @@ or its own reviewed change.
   after a relaunch and after the window has been closed long enough for its
   page to be unloaded. Cosmetic; distinguishing them needs a UI-only pref.
 
+- **The light stays on Running if another mode is opened during a counted
+  run.** Each engine's `onFinished` goes back to Idle only while `lastMode` is
+  still its own mode, and opening a mode's view changes `lastMode`. The next
+  press of START or the hotkey then only resets the light. Confirmed in a test
+  copy (2026-12-23) with a macro played once. `onFinished` should check that
+  no engine is running instead.
+
+- **Two small gaps in Undo.** While a profile or macro is being named, the
+  Undo message behind the dialog cannot be clicked and its 6 seconds run on.
+  And Record makes a waiting Clear final even if the recording then cannot
+  start, for example without Input Monitoring (seen by reading, 2026-12-23).
+
 ## Resolved since filing
 
 - **PositionPicker can capture fiddle's own synthesized click as the pick.**
