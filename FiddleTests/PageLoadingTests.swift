@@ -302,6 +302,24 @@ final class PageLoadingTests: XCTestCase {
         XCTAssertEqual(Set(controller.store.settings.profiles.map(\.id)).count, 7)
     }
 
+    // Edits are sent a moment after they are made.
+    func testStartPlaysTheStepsOnScreen() async throws {
+        let controller = FiddleController.forTesting()
+        controller.store.setMacros([Macro(id: "m1", name: "Login", steps: [1, 2].map {
+            MacroStep(kind: .click, button: .left, clickType: .single, x: $0, y: $0, ms: 0)
+        })])
+        let bridge = try await openPage(controller)
+        let sent = try await bridge.webView.evaluateJavaScript("""
+            var sent = [];
+            window.webkit.messageHandlers.fiddle.postMessage = m => sent.push(m);
+            document.querySelector('.app[data-cat="sequencer"]').click();
+            document.querySelector('[data-del="1"]').click();
+            document.getElementById('startBtn').click();
+            sent.filter(m => m.type === 'saveMacros' || m.type === 'start').map(m => m.macros ? m.macros[0].steps.length : m.mode).join()
+            """) as? String
+        XCTAssertEqual(sent, "1,macro")
+    }
+
     func testTheMacroPlayerStartsTheMacroItShows() async throws {
         let bridge = try await openPage(.forTesting())
         let result = try await bridge.webView.evaluateJavaScript("""
