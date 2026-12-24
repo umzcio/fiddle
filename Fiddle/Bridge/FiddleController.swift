@@ -83,6 +83,9 @@ final class FiddleController {
 
     private var status: RunStatus = .idle
     private var lastMode: AutomationMode = .clicker
+    /// The mode started last. In Simple mode that is not `lastMode`, which is
+    /// kept for Advanced.
+    private var startedMode: AutomationMode = .clicker
     private var pickPurpose: String?
 
     // Session state that a page would lose when it is unloaded, replayed by
@@ -520,7 +523,7 @@ final class FiddleController {
         if wakeLockEngine.isActive { return .wakeLock }
         if antiAFKEngine.active { return .antiAFK }
         if keyEngine.isRunning { return .keyboard }
-        if playbackEngine.isRunning { return lastMode == .macro ? .macro : .recorder }
+        if playbackEngine.isRunning { return startedMode == .macro ? .macro : .recorder }
         return nil
     }
     /// Update the last-used mode and persist it so both surfaces reopen on it.
@@ -544,12 +547,14 @@ final class FiddleController {
         return true
     }
 
-    /// Record that a mode's run has begun: last-used mode plus running status.
+    /// Record that a mode's run has begun: last-used mode, outside Simple mode,
+    /// plus running status.
     /// A run started from fiddle's own UI is the user choosing that mode and
     /// its configuration on screen, so the hotkeys may start it from now on.
     private func began(_ mode: AutomationMode, fromUI: Bool) {
         if fromUI { store.trustForHotkeys(mode) }
-        setLastMode(mode)
+        startedMode = mode
+        if !inSimpleMode { setLastMode(mode) }
         setStatus(.running)
     }
 
@@ -672,12 +677,12 @@ final class FiddleController {
         }
     }
 
-    /// What the Start/Stop hotkey starts: the mode shown last, as it is set. In
-    /// Simple mode that is what START sends there: clicks at the cursor by the
-    /// rate, until stopped, or the jiggler.
+    /// What the Start/Stop hotkey starts: the last mode, as it is set. In Simple
+    /// mode, what START sends there: clicks at the cursor by the rate, until
+    /// stopped, or the jiggler.
     var hotkeyRun: (mode: AutomationMode, config: Config) {
         guard inSimpleMode else { return (lastMode, config(for: lastMode)) }
-        guard lastMode != .jiggler else { return (.jiggler, config(for: .jiggler)) }
+        guard store.settings.prefs.simpleMode != AutomationMode.jiggler.rawValue else { return (.jiggler, config(for: .jiggler)) }
         var clicker = store.settings.clicker
         clicker.intervalMs = Self.interval(at: Double(clicker.rate), per: clicker.rateUnit)
         (clicker.repeat, clicker.position) = (.until, .current)
@@ -703,7 +708,7 @@ final class FiddleController {
 
     private func setStatus(_ newStatus: RunStatus) {
         if newStatus == .running && status != .running {
-            logActivity("Started \(Self.modeLabel(lastMode))")
+            logActivity("Started \(Self.modeLabel(startedMode))")
         } else if newStatus == .idle && status == .running {
             logActivity("Stopped")
         }
@@ -950,7 +955,7 @@ final class FiddleController {
     /// uses (initial state, profile apply, live pref edits).
     private func prefsEvent() -> Event {
         let p = store.settings.prefs
-        return .prefs(launchAtLogin: LoginItem.isEnabled, menuBarOnly: p.menuBarOnly, soundOnClick: p.soundOnClick, skin: p.skin, device: p.device, interfaceMode: p.interfaceMode, lastMode: p.lastMode)
+        return .prefs(launchAtLogin: LoginItem.isEnabled, menuBarOnly: p.menuBarOnly, soundOnClick: p.soundOnClick, skin: p.skin, device: p.device, interfaceMode: p.interfaceMode, lastMode: p.lastMode, simpleMode: p.simpleMode)
     }
 
     private func config(for mode: AutomationMode) -> Config {

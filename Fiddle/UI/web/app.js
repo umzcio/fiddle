@@ -790,8 +790,9 @@
     });
   }
 
-  // The start hotkey starts what was shown last.
-  function sendTab(){ send({type:'setPref', key:'lastMode', value:currentMode()}); }
+  // The start hotkey starts what the tab shows. Simple mode has a setting of its
+  // own for that, so Advanced stays on the mode it was left on.
+  function sendTab(){ send({type:'setPref', key: state.prefs.interfaceMode==='simple' ? 'simpleMode' : 'lastMode', value:currentMode()}); }
 
   function viewSimple(){
     const tab=state.simpleTab, c=state.clicker, j=state.jiggler;
@@ -859,10 +860,10 @@
     flushPersist(); // an edit still waiting was made in the mode being left
     state.prefs.interfaceMode = mode;
     send({type:'setPref', key:'interfaceMode', value:mode});
-    applyMode(mode, true);
+    applyMode(mode);
   }
 
-  function applyMode(mode, fromUser){
+  function applyMode(mode){
     const simple = mode==='simple';
     document.body.dataset.mode = simple ? 'simple' : 'advanced';
     if(simple){
@@ -872,9 +873,8 @@
       document.getElementById('catSub').innerHTML = 'Auto Click and Jiggle';
       viewSimple();
       applyBanner();
-      if(fromUser) sendTab();
     } else {
-      selectCat(state.cat==='simple' ? state.advancedCat : state.cat, fromUser);
+      selectCat(state.cat==='simple' ? state.advancedCat : state.cat);
     }
     const mt=document.getElementById('modeToggle');
     if(mt) mt.querySelectorAll('button').forEach(b=>{
@@ -1202,10 +1202,13 @@
     state.prefs.soundOnClick  = !!p.soundOnClick;
     state.prefs.skin = p.skin || 'red';
     state.prefs.interfaceMode = p.interfaceMode || 'advanced';
+    // Simple mode's tab is the same in the window and the popover. With the
+    // window in Advanced mode, the popover has its own and opens on the last mode.
+    const prevTab = state.simpleTab, ownTab = state.surface==='menubar' && state.prefs.interfaceMode!=='simple';
+    if(first || !ownTab) state.simpleTab = (ownTab ? p.lastMode : p.simpleMode)==='jiggler' ? 'jiggle' : 'click';
     if(!lastModeRestored){
       lastModeRestored = true;
       const lm = p.lastMode || 'clicker';
-      state.simpleTab = lm==='jiggler' ? 'jiggle' : 'click';
       if(state.surface!=='menubar'){
         // keyboard lives under the clicker category (the Device pill,
         // restored separately from prefs.device, flips it). An unknown
@@ -1220,10 +1223,11 @@
     applySkin(state.prefs.skin);
     if(first){ void getComputedStyle(document.body).getPropertyValue('--ac-glow'); document.body.style.transition=''; }
     if(state.surface==='menubar'){
-      if(first){ renderMenubar(); }
+      if(first || prevTab!==state.simpleTab){ renderMenubar(); }
       return;
     }
     if(state.cat==='more') viewMore();
+    if(state.cat==='simple' && prevTab!==state.simpleTab){ viewSimple(); applyBanner(); }
     state.device = p.device || 'mouse';
     const dv=document.getElementById('deviceValue'); if(dv) dv.textContent = state.device==='keyboard' ? 'Keyboard' : 'Mouse';
     const dm=document.getElementById('deviceMenu');

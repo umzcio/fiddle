@@ -371,6 +371,17 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults)).settings.prefs.lastMode, "jiggler")
     }
 
+    // Up to 1.1.6 Simple mode showed the jiggler if that was the last mode.
+    func testSimpleModeOpensAsItDidBeforeItHadItsOwnSetting() throws {
+        for (lastMode, expected) in [("jiggler", "jiggler"), ("clicker", "clicker"), ("recorder", "clicker")] {
+            let prefs = try JSONDecoder().decode(AppPrefs.self, from: Data(#"{"lastMode":"\#(lastMode)"}"#.utf8))
+            XCTAssertEqual(prefs.simpleMode, expected)
+        }
+        var prefs = AppPrefs.default
+        prefs.simpleMode = "jiggler"
+        XCTAssertEqual(try JSONDecoder().decode(AppPrefs.self, from: JSONEncoder().encode(prefs)), prefs)
+    }
+
     func testLastMacroIdDefaultsEmptyAndPersists() {
         XCTAssertEqual(AppPrefs.default.lastMacroId, "")
         let suite = "fiddle.test.\(UUID().uuidString)"

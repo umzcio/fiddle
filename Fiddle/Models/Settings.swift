@@ -48,15 +48,18 @@ struct AppPrefs: Codable, Equatable {
     var device: String
     var interfaceMode: String
     var lastMode: String
+    /// What Simple mode shows, "clicker" or "jiggler". Kept apart from
+    /// `lastMode`, so that Advanced stays on the mode it was left on.
+    var simpleMode: String
     /// Id of the macro most recently played, so the Start/Stop hotkey can
     /// replay it. Empty until a macro has been played. Not exposed to the UI.
     var lastMacroId: String
 
-    static let `default` = AppPrefs(menuBarOnly: false, soundOnClick: false, skin: "red", device: "mouse", interfaceMode: "advanced", lastMode: "clicker", lastMacroId: "")
+    static let `default` = AppPrefs(menuBarOnly: false, soundOnClick: false, skin: "red", device: "mouse", interfaceMode: "advanced", lastMode: "clicker", simpleMode: "clicker", lastMacroId: "")
 }
 
 extension AppPrefs {
-    private enum CodingKeys: String, CodingKey { case menuBarOnly, soundOnClick, skin, device, interfaceMode, lastMode, lastMacroId }
+    private enum CodingKeys: String, CodingKey { case menuBarOnly, soundOnClick, skin, device, interfaceMode, lastMode, simpleMode, lastMacroId }
 
     // Tolerate prefs saved before `skin`, `device`, `interfaceMode`, or
     // `lastMode` existed. Older blobs also contain a `launchAtLogin` key;
@@ -69,6 +72,8 @@ extension AppPrefs {
         device        = try c.decodeIfPresent(String.self, forKey: .device) ?? "mouse"
         interfaceMode = try c.decodeIfPresent(String.self, forKey: .interfaceMode) ?? "advanced"
         lastMode      = try c.decodeIfPresent(String.self, forKey: .lastMode) ?? "clicker"
+        // Up to 1.1.6 Simple mode went by lastMode.
+        simpleMode    = try c.decodeIfPresent(String.self, forKey: .simpleMode) ?? (lastMode == "jiggler" ? "jiggler" : "clicker")
         lastMacroId   = try c.decodeIfPresent(String.self, forKey: .lastMacroId) ?? ""
     }
 }
@@ -478,6 +483,7 @@ final class SettingsStore {
         case ("device", .string(let s)):         settings.prefs.device = s
         case ("interfaceMode", .string(let s)):  settings.prefs.interfaceMode = s
         case ("lastMode", .string(let s)):       settings.prefs.lastMode = s
+        case ("simpleMode", .string(let s)):     settings.prefs.simpleMode = s
         case ("lastMacroId", .string(let s)):    settings.prefs.lastMacroId = s
         default: return
         }

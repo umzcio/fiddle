@@ -262,7 +262,7 @@ enum Event {
     /// state (sent on `ready`). The JS half mirrors this as `applyConfig`.
     case config(mode: AutomationMode, config: Config)
     /// Pushes saved app preferences into the web UI (sent on `ready`).
-    case prefs(launchAtLogin: Bool, menuBarOnly: Bool, soundOnClick: Bool, skin: String, device: String, interfaceMode: String, lastMode: String)
+    case prefs(launchAtLogin: Bool, menuBarOnly: Bool, soundOnClick: Bool, skin: String, device: String, interfaceMode: String, lastMode: String, simpleMode: String)
     /// Pushes the current global-hotkey bindings to the web UI so the keycaps
     /// reflect persisted state. Keys are HotkeyAction raw values; values are
     /// combo token strings (see HotkeyCombo). Sent on `ready` and after each
@@ -284,7 +284,7 @@ enum Event {
 
 extension Event: Encodable {
     private enum Keys: String, CodingKey {
-        case type, value, accessibility, inputMonitoring, x, y, action, message, mode, config, launchAtLogin, menuBarOnly, soundOnClick, bindings, skin, active, steps, list, device, level, interfaceMode, lastMode, purpose
+        case type, value, accessibility, inputMonitoring, x, y, action, message, mode, config, launchAtLogin, menuBarOnly, soundOnClick, bindings, skin, active, steps, list, device, level, interfaceMode, lastMode, simpleMode, purpose
     }
 
     func encode(to encoder: Encoder) throws {
@@ -322,7 +322,7 @@ extension Event: Encodable {
             case .keyboard(let k):              try c.encode(k, forKey: .config)
             }
 
-        case .prefs(let launch, let menuBar, let sound, let skin, let device, let interfaceMode, let lastMode):
+        case .prefs(let launch, let menuBar, let sound, let skin, let device, let interfaceMode, let lastMode, let simpleMode):
             try c.encode("prefs", forKey: .type)
             try c.encode(launch, forKey: .launchAtLogin)
             try c.encode(menuBar, forKey: .menuBarOnly)
@@ -331,6 +331,7 @@ extension Event: Encodable {
             try c.encode(device, forKey: .device)
             try c.encode(interfaceMode, forKey: .interfaceMode)
             try c.encode(lastMode, forKey: .lastMode)
+            try c.encode(simpleMode, forKey: .simpleMode)
 
         case .hotkeys(let bindings):
             try c.encode("hotkeys", forKey: .type)

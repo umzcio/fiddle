@@ -132,22 +132,31 @@ final class FiddleControllerTests: XCTestCase {
                                         position: .fixed, x: 11, y: 22, rate: 100, rateUnit: "second")
 
     func testInSimpleModeTheStartHotkeyStartsWhatItShows() async throws {
-        for shownLast in AutomationMode.allCases {
-            let mac = FakeMac(), page = FakePage()
+        for leftOn in AutomationMode.allCases {
+            let mac = FakeMac()
             mac.permissions.accessibility = true
             mac.clicks.location = CGPoint(x: 5, y: 6)
             let controller = FiddleController.forTesting(on: mac)
             defer { controller.handle(.stop) }
-            controller.addSink(page)
+            var log: String? { controller.loadFakePage().activity?.first?.message }
             controller.handle(.updateConfig(mode: .clicker, config: .clicker(atASpot)))
-            open(shownLast, in: controller)
+            open(leftOn, in: controller)
             controller.handle(.setPref(key: "interfaceMode", value: .string("simple")))
+            mac.hotkeys.press(.init(.f7))
+            mac.hotkeys.press(.init(.f7))
             mac.hotkeys.press(.init(.f6))
-            XCTAssertEqual(page.status, .running, "\(shownLast)")
-            XCTAssertEqual(controller.store.settings.prefs.lastMode, shownLast == .jiggler ? "jiggler" : "clicker")
-            guard shownLast != .jiggler else { continue }
+            XCTAssertEqual(log, "Started Auto Clicker", "whatever the jiggler hotkey did")
             try await eventually("it goes on clicking") { mac.clicks.clicks.count > 2 }
             XCTAssertEqual(Set(mac.clicks.clicks.map(\.point.x)), [5], "at the cursor")
+            mac.hotkeys.press(.init(.f6))
+            XCTAssertEqual(log, "Stopped")
+
+            controller.handle(.setPref(key: "simpleMode", value: .string("jiggler")))
+            mac.hotkeys.press(.init(.f6))
+            XCTAssertEqual(log, "Started Mouse Jiggler")
+            controller.handle(.stop)
+            controller.handle(.setPref(key: "interfaceMode", value: .string("advanced")))
+            XCTAssertEqual(controller.hotkeyRun.mode, leftOn, "Advanced is as it was left")
         }
     }
 
@@ -229,6 +238,29 @@ final class FiddleControllerTests: XCTestCase {
         XCTAssertEqual(controller.store.settings.clicker, accepted)
         XCTAssertFalse(controller.store.isUnverifiedModeConfig(.clicker))
         XCTAssertEqual(page.clicker, accepted, "or the page would send the planted spot again")
+    }
+
+    // Nobody watches a hotkey, so it starts only what was started in the window.
+    func testTheStartHotkeyStartsNothingThatWasNeverStartedInTheWindow() {
+        let mac = FakeMac(), page = FakePage()
+        mac.permissions.accessibility = true
+        let controller = controller(on: mac, adopting: #"{"clicker":\#(planted),"prefs":{"lastMode":"wakeLock","simpleMode":"clicker"}}"#)
+        defer { controller.handle(.stop) }
+        controller.addSink(page)
+        controller.handle(.start(mode: .wakeLock, config: .wakeLock(WakeLockConfig(keepDisplayAwake: false, keepSystemAwake: true))))
+        controller.handle(.stop)
+        controller.handle(.setPref(key: "interfaceMode", value: .string("simple")))
+        mac.hotkeys.press(.init(.f6))
+        XCTAssertEqual(page.status, .idle, "Wake Lock was started, the Auto Clicker was not")
+
+        // The first of these confirms the settings, the second trusts the mode.
+        mac.answer = { _ in true }
+        for _ in 0..<2 {
+            controller.handle(.start(mode: .clicker, config: .clicker(controller.store.settings.clicker)))
+            controller.handle(.stop)
+        }
+        mac.hotkeys.press(.init(.f6))
+        XCTAssertEqual(page.status, .running)
     }
 
     func testAcceptingAProfileKeepsOnlyWhatTheAlertStated() {

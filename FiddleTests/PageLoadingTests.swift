@@ -143,11 +143,12 @@ final class PageLoadingTests: XCTestCase {
 
     // MARK: - Using it
 
-    private func openPage(_ controller: FiddleController) async throws -> FiddleBridge {
-        let bridge = FiddleBridge(host: host)
+    private func openPage(_ controller: FiddleController, surface: String? = nil) async throws -> FiddleBridge {
+        let ready = host.ready
+        let bridge = FiddleBridge(host: host, surface: surface)
         bridge.controller = controller
         controller.addSink(bridge)
-        try await eventually("the page is ready") { host.ready == 1 }
+        try await eventually("the page is ready") { host.ready == ready + 1 }
         return bridge
     }
 
@@ -387,6 +388,52 @@ final class PageLoadingTests: XCTestCase {
         XCTAssertEqual(run.config, .clicker(clicker), "an edit made just before leaving is kept too")
     }
 
+    func testSimpleModeLeavesAdvancedOnTheModeItWasLeftOn() async throws {
+        let mac = FakeMac()
+        mac.permissions.accessibility = true
+        let controller = FiddleController.forTesting(on: mac)
+        defer { controller.handle(.stop) }
+        let bridge = try await openPage(controller)
+        func click(_ all: String...) async throws {
+            for one in all { _ = try await bridge.webView.evaluateJavaScript("document.querySelector('\(one)').click(); true") }
+        }
+        try await click(".app[data-cat=clicker]", "#deviceMenu li[data-value=keyboard]", ".cat[data-cat=home]")
+        try await eventually("it is the Auto Presser") { controller.hotkeyRun.mode == .keyboard }
+        try await click("#modeToggle [data-v=simple]", "#simpleTab [data-v=jiggle]", "#simpleTab [data-v=click]", "#startBtn")
+        try await eventually("it runs") { controller.loadFakePage().status == .running }
+        controller.handle(.stop)
+        try await click("#modeToggle [data-v=advanced]")
+        _ = try await bridge.webView.evaluateJavaScript("send({type:'setPref', key:'skin', value:'cobalt'}); true")
+        try await eventually("all of it has arrived") { controller.store.settings.prefs.skin == "cobalt" }
+        XCTAssertEqual(controller.hotkeyRun.mode, .keyboard)
+    }
+
+    func testSimpleModesTabIsTheSameInThePopover() async throws {
+        let controller = FiddleController.forTesting()
+        controller.handle(.setPref(key: "interfaceMode", value: .string("simple")))
+        let window = try await openPage(controller)
+        let popover = try await openPage(controller, surface: "menubar")
+        _ = try await popover.webView.evaluateJavaScript("viewMenubar(); document.querySelector('#mTab [data-v=jiggle]').click(); true")
+        try await eventually("the hotkey goes by it") { controller.hotkeyRun.mode == .jiggler }
+        let shown = try await window.webView.evaluateJavaScript("document.querySelector('#simpleTab .on').dataset.v") as? String
+        XCTAssertEqual(shown, "jiggle", "so does the window")
+        _ = try await window.webView.evaluateJavaScript("document.querySelector('#simpleTab [data-v=click]').click(); true")
+        try await eventually("and by the window's") { controller.hotkeyRun.mode == .clicker }
+        let next = try await popover.webView.evaluateJavaScript("viewMenubar(); document.querySelector('#mTab .on').dataset.v") as? String
+        XCTAssertEqual(next, "click", "so does the popover")
+    }
+
+    // Whoever uses only the popover may never leave Advanced mode, the default.
+    func testInAdvancedModeThePopoversTabIsTheLastMode() async throws {
+        let controller = FiddleController.forTesting()
+        controller.handle(.setPref(key: "lastMode", value: .string("jiggler")))
+        let popover = try await openPage(controller, surface: "menubar")
+        let shown = try await popover.webView.evaluateJavaScript("viewMenubar(); document.querySelector('#mTab .on').dataset.v") as? String
+        XCTAssertEqual(shown, "jiggle")
+        _ = try await popover.webView.evaluateJavaScript("document.querySelector('#mTab [data-v=click]').click(); true")
+        try await eventually("the hotkey goes by the tab") { controller.hotkeyRun.mode == .clicker }
+    }
+
     // MARK: - The key to press
 
     /// A key going down on a keyboard, sent to the page alone.
@@ -595,10 +642,13 @@ final class PageLoadingTests: XCTestCase {
     func testAWindowInSimpleModeOpensInIt() async throws {
         let controller = FiddleController.forTesting()
         controller.handle(.setPref(key: "interfaceMode", value: .string("simple")))
+        controller.handle(.setPref(key: "simpleMode", value: .string("jiggler")))
         controller.handle(.setPref(key: "lastMode", value: .string("recorder")))
         let bridge = try await openPage(controller)
         let shown = try await bridge.webView.evaluateJavaScript(groups) as? String
-        XCTAssertEqual(shown, "Mode, Click Rate, Run")
+        XCTAssertEqual(shown, "Mode, Jiggle Interval, Run")
+        let advanced = try await bridge.webView.evaluateJavaScript("setMode('advanced'); document.getElementById('catTitle').textContent") as? String
+        XCTAssertEqual(advanced, "Click Recorder")
     }
 
     func testSimpleModeShowsAChangeMadeInThePopover() async throws {

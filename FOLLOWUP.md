@@ -84,6 +84,14 @@ or its own reviewed change.
   The start hotkey then does the same as the popover, which someone who uses
   only the popover needs, but whoever set a spot in Advanced has to set it again.
 
+- **In Advanced mode the start hotkey can differ from START.** Three rare
+  cases, all found by a review on 2026-12-23 and all older than that. After the
+  jiggler hotkey, the start hotkey starts the jiggler whatever is on screen. A
+  macro chosen in the Macro Player is not the one the hotkey plays until it has
+  been played once, and the hotkey plays it until stopped. And a device chosen
+  while a view without settings is open (Favorites, for example) is not
+  noticed: the window later opens on the Auto Presser, but the hotkey clicks.
+
 - **A rate with decimals is saved as a whole number.** After typing 2.5 per
   second in Simple mode, START goes by 2.5 until the page is loaded again and
   shows 3. The start hotkey goes by 3 at once.
@@ -126,3 +134,5 @@ or its own reviewed change.
   interval, repeat count and position set in Advanced, and could start another
   mode altogether. It starts what Simple mode shows now (`hotkeyRun`). START
   there also overwrote those Advanced settings; now only the rate is saved.
+  Simple mode remembers its own tab (`simpleMode`), so Advanced stays on the
+  mode it was left on.
