@@ -246,6 +246,17 @@ final class RegisteredHotkeyTests: XCTestCase {
         withExtendedLifetime(controller) {}
     }
 
+    // The app that runs these tests has the installed fiddle's hotkeys, and
+    // used to store them again and register them a second time.
+    func testTheTestHostLeavesTheInstalledHotkeysAlone() {
+        KeyboardShortcuts.disable(.panic)   // in this process only
+        var parts = mac.parts
+        parts.hotkeys = HotkeyManager()
+        let controller = FiddleController(store: SettingsStore(), parts: parts)
+        XCTAssertFalse(KeyboardShortcuts.isEnabled(for: .panic))
+        withExtendedLifetime(controller) {}
+    }
+
     // An alert opened by a page's command holds up the main queue.
     func testAnOutsideChangeIsHeardWhileTheMainQueueIsHeldUp() {
         var heard = false

@@ -715,18 +715,18 @@ final class FiddleController {
     // MARK: - Hotkeys
 
     private func configureHotkeys() {
+        #if DEBUG
+        // The XCTest host's store is a throwaway, but its hotkeys are those of
+        // the installed app, so it leaves them alone.
+        if store.isScratch, hotkeys.areReal { return }
+        #endif
         // A press is acted on only while every stored binding still matches
         // the sealed copy; panic always stops everything regardless.
         hotkeys.onStartStop = { [weak self] in if self?.reconcileHotkeys() == true { self?.hotkeyStartStop() } }
         hotkeys.onToggleJiggler = { [weak self] in if self?.reconcileHotkeys() == true { self?.hotkeyToggleJiggler() } }
         hotkeys.onPickPosition = { [weak self] in if self?.reconcileHotkeys() == true { self?.beginPick() } }
         hotkeys.onPanic = { [weak self] in self?.panic(); self?.reconcileHotkeys() }
-        var trusted = store.trust.bindings
-        #if DEBUG
-        // The XCTest host's store is a throwaway, while the bindings live in
-        // the real defaults domain: there, only the modifier rule is applied.
-        if store.isScratch { trusted = hotkeys.currentTokens() }
-        #endif
+        let trusted = store.trust.bindings
         hotkeys.register(trusted: trusted)
         store.recordHotkeyBindings(HotkeyManager.expectedTokens(trusted: trusted))
         hotkeys.observeStoredBindings { [weak self] in self?.reconcileHotkeys() }

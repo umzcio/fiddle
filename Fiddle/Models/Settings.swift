@@ -169,8 +169,7 @@ final class SettingsStore {
     /// so a good sealed blob is never replaced by one the next launch rejects.
     var isSealUnavailable: Bool { sealingKey == nil }
     /// The XCTest host's throwaway store (Debug builds only). Hotkey bindings
-    /// live in the real defaults domain, so the controller must not enforce
-    /// them against it.
+    /// live in the real defaults domain, so the controller must not touch them.
     let isScratch: Bool
     private var sealingKey: SymmetricKey?
     private let log = Logger(subsystem: "com.zapps.fiddle", category: "settings")

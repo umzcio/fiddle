@@ -88,6 +88,11 @@ final class HotkeyManager {
 
     init(registry: HotkeyRegistry? = nil) { self.registry = registry ?? PackageHotkeys() }
 
+    #if DEBUG
+    /// Whether these are the user's stored hotkeys and not a test's.
+    var areReal: Bool { registry is PackageHotkeys }
+    #endif
+
     var onStartStop: (() -> Void)?
     var onToggleJiggler: (() -> Void)?
     var onPickPosition: (() -> Void)?
