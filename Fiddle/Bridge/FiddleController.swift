@@ -456,7 +456,7 @@ final class FiddleController {
         case .setHotkey(let action, let combo): setHotkey(action: action, combo: combo)
         case .resetHotkeys:
             store.recordHotkeyBindings(HotkeyManager.expectedTokens(trusted: nil))
-            hotkeys.resetToDefaults()
+            hotkeys.reconcile(trusted: store.trust.bindings)
             emitHotkeys()
         case .setPref(let key, let value):
             applyPref(key: key, value: value)
@@ -778,7 +778,7 @@ final class FiddleController {
         if let token = HotkeyCombo.string(from: shortcut) {
             store.recordHotkeyBinding(action.rawValue, token: token)
         }
-        hotkeys.setShortcut(shortcut, for: action)
+        hotkeys.reconcile(trusted: store.trust.bindings)
         emitHotkeys()
     }
 

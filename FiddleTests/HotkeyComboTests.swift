@@ -158,22 +158,69 @@ final class RegisteredHotkeyTests: XCTestCase {
         XCTAssertEqual(controller.loadFakePage().status, .idle)
     }
 
-    func testRebindingAHotkeyLeavesTheOthersWorking() {
+    func testAllHotkeysWorkWhicheverHadBeenGivenTheKeysOfAnother() {
         let hotkeys = HotkeyManager(registry: mac.hotkeys)
         hotkeys.register(trusted: nil)
-        mac.hotkeys.overwrite(.startStop, with: panic)
-        hotkeys.setShortcut(.init(.f8), for: .startStop)
-        XCTAssertTrue(mac.hotkeys.registered.isSuperset(of: mac.hotkeys.stored.values))
+        let all = mac.hotkeys.registered
+        XCTAssertEqual(all.count, 4)
+        for changed in HotkeyAction.allCases {
+            for other in HotkeyAction.allCases where other != changed {
+                mac.hotkeys.overwrite(HotkeyManager.name(for: changed), with: HotkeyManager.name(for: other).defaultShortcut!)
+                XCTAssertEqual(hotkeys.reconcile(trusted: nil), [changed])
+                XCTAssertEqual(mac.hotkeys.registered, all, "\(changed) had the keys of \(other)")
+            }
+        }
     }
 
     // Nobody has to interfere for this one: swap two keys, then reset.
     func testResettingSwappedHotkeysLeavesBothWorking() {
-        let hotkeys = HotkeyManager(registry: mac.hotkeys)
-        hotkeys.register(trusted: ["startStop": "F7", "toggleJiggler": "F6"])
+        let controller = FiddleController.forTesting(on: mac)
+        let all = mac.hotkeys.registered
+        for (action, combo) in [(HotkeyAction.startStop, "F8"), (.toggleJiggler, "F6"), (.startStop, "F7")] {
+            controller.handle(.setHotkey(action: action, combo: combo))
+        }
         XCTAssertEqual(mac.hotkeys.stored[.startStop], .init(.f7))
-        hotkeys.resetToDefaults()
+        XCTAssertEqual(mac.hotkeys.stored[.toggleJiggler], .init(.f6))
+        XCTAssertEqual(mac.hotkeys.registered, all)
+        controller.handle(.resetHotkeys)
         XCTAssertEqual(mac.hotkeys.stored[.startStop], .init(.f6))
-        XCTAssertTrue(mac.hotkeys.registered.isSuperset(of: mac.hotkeys.stored.values))
+        XCTAssertEqual(mac.hotkeys.registered, all)
+        XCTAssertEqual(mac.asked, [], "the user's own changes need no warning")
+    }
+
+    // The package can register what it finds stored. By then that may be a key
+    // the user needs for typing, or one that crashes it.
+    func testAKeyStoredByAnotherProgramIsNeverRegistered() {
+        let hotkeys = HotkeyManager(registry: mac.hotkeys)
+        hotkeys.register(trusted: nil)
+        mac.hotkeys.afterStoring = { [mac] in mac.hotkeys.overwrite(.startStop, with: .init(.a)) }
+        mac.hotkeys.overwrite(.startStop, with: panic)
+        hotkeys.reconcile(trusted: nil)
+        XCTAssertEqual(mac.hotkeys.registered, Set(HotkeyAction.allCases.compactMap { HotkeyManager.expectedBinding(for: $0, trusted: nil) }))
+    }
+
+    // `defaults -currentHost write` and an argument at launch both do this, and
+    // Panic would stay dead however often fiddle put it back.
+    func testWhatIsReadBeforeAStoredHotkeyIsRemoved() {
+        let key = "KeyboardShortcuts_panic", domain = "fiddle.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: domain)!
+        let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        defer {
+            defaults.removePersistentDomain(forName: domain)
+            UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+        }
+        defaults.set("fiddle's", forKey: key)
+
+        CFPreferencesSetValue(key as CFString, "for this Mac" as CFString, domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
+        XCTAssertEqual(defaults.string(forKey: key), "for this Mac")
+        PackageHotkeys.removeOverrides(of: key, in: domain as CFString)
+        XCTAssertEqual(defaults.string(forKey: key), "fiddle's")
+
+        UserDefaults.standard.setVolatileDomain(arguments.merging([key: "at launch"]) { $1 }, forName: UserDefaults.argumentDomain)
+        XCTAssertEqual(defaults.string(forKey: key), "at launch")
+        PackageHotkeys.removeOverrides(of: key, in: domain as CFString)
+        XCTAssertEqual(defaults.string(forKey: key), "fiddle's")
+        XCTAssertEqual(UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain).count, arguments.count)
     }
 
     // An alert must not give another program the time to silence Panic, or be
@@ -197,5 +244,19 @@ final class RegisteredHotkeyTests: XCTestCase {
         XCTAssertEqual(mac.asked.map { $0.text.components(separatedBy: ": ").last },
                        ["Start / Stop.", "Panic, Toggle Jiggler."])
         withExtendedLifetime(controller) {}
+    }
+
+    // An alert opened by a page's command holds up the main queue.
+    func testAnOutsideChangeIsHeardWhileTheMainQueueIsHeldUp() {
+        var heard = false
+        let observer = StoredShortcutObserver { heard = true }
+        let tried = expectation(description: "tried")
+        DispatchQueue.main.async {
+            observer.observeValue(forKeyPath: nil, of: nil, change: nil, context: nil)
+            RunLoop.main.run(mode: .modalPanel, before: Date().addingTimeInterval(0.1))
+            XCTAssertTrue(heard)
+            tried.fulfill()
+        }
+        wait(for: [tried], timeout: 5)
     }
 }

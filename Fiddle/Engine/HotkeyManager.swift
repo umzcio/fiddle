@@ -24,9 +24,10 @@ extension KeyboardShortcuts.Name {
 @MainActor
 protocol HotkeyRegistry: AnyObject {
     func shortcut(for name: KeyboardShortcuts.Name) -> KeyboardShortcuts.Shortcut?
+    /// Store a shortcut and register it with macOS.
     func setShortcut(_ shortcut: KeyboardShortcuts.Shortcut?, for name: KeyboardShortcuts.Name)
-    /// Register the shortcut stored for each name with macOS, if it is not.
-    func registerStored(_ names: [KeyboardShortcuts.Name])
+    /// Whether the shortcut stored for a name is registered with macOS.
+    func isRegistered(_ name: KeyboardShortcuts.Name) -> Bool
     func onKeyDown(for name: KeyboardShortcuts.Name, action: @escaping () -> Void)
     /// Call `onChange` whenever a stored shortcut changes, including writes by
     /// other processes (KVO on the defaults reports those).
@@ -38,20 +39,35 @@ final class PackageHotkeys: HotkeyRegistry {
     private var observer: StoredShortcutObserver?
 
     func shortcut(for name: KeyboardShortcuts.Name) -> KeyboardShortcuts.Shortcut? { KeyboardShortcuts.getShortcut(for: name) }
-    func setShortcut(_ shortcut: KeyboardShortcuts.Shortcut?, for name: KeyboardShortcuts.Name) { KeyboardShortcuts.setShortcut(shortcut, for: name) }
-    func registerStored(_ names: [KeyboardShortcuts.Name]) { KeyboardShortcuts.enable(names) }
+    func setShortcut(_ shortcut: KeyboardShortcuts.Shortcut?, for name: KeyboardShortcuts.Name) {
+        KeyboardShortcuts.setShortcut(shortcut, for: name)
+        if self.shortcut(for: name) != shortcut { Self.removeOverrides(of: Self.key(for: name)) }
+    }
+    func isRegistered(_ name: KeyboardShortcuts.Name) -> Bool { KeyboardShortcuts.isEnabled(for: name) }
     func onKeyDown(for name: KeyboardShortcuts.Name, action: @escaping () -> Void) { KeyboardShortcuts.onKeyDown(for: name, action: action) }
+
+    private static func key(for name: KeyboardShortcuts.Name) -> String { "KeyboardShortcuts_\(name.rawValue)" }
+
+    /// Remove the values that are read before the one fiddle stores: one written
+    /// for this Mac only (`defaults -currentHost`) and one given at launch.
+    /// fiddle uses neither, and no hotkey could be put back while they are there.
+    static func removeOverrides(of key: String, in domain: CFString = kCFPreferencesCurrentApplication) {
+        CFPreferencesSetValue(key as CFString, nil, domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
+        var arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments[key] = nil
+        UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+    }
 
     func observe(_ names: [KeyboardShortcuts.Name], onChange: @escaping @MainActor () -> Void) {
         let observer = StoredShortcutObserver(onChange: onChange)
         for name in names {
-            UserDefaults.standard.addObserver(observer, forKeyPath: "KeyboardShortcuts_\(name.rawValue)", options: [.new], context: nil)
+            UserDefaults.standard.addObserver(observer, forKeyPath: Self.key(for: name), options: [.new], context: nil)
         }
         self.observer = observer
     }
 }
 
-private final class StoredShortcutObserver: NSObject {
+final class StoredShortcutObserver: NSObject {
     private let onChange: @MainActor () -> Void
     init(onChange: @escaping @MainActor () -> Void) { self.onChange = onChange }
 
@@ -113,22 +129,24 @@ final class HotkeyManager {
         return out
     }
 
-    /// Put every stored binding that differs from the expected one back, and
-    /// return the actions that were changed.
+    /// Make every action's binding the expected one, stored and registered with
+    /// macOS, and return the actions that had another one stored. All changes go
+    /// through here, the user's too, once they are in the sealed copy.
     @discardableResult
     func reconcile(trusted: [String: String]?) -> [HotkeyAction] {
-        let changed = Self.actionsToReset(current: { shortcut(for: $0) }, trusted: trusted)
-        for action in changed {
+        func store(_ action: HotkeyAction) {
             registry.setShortcut(Self.expectedBinding(for: action, trusted: trusted), for: Self.name(for: action))
         }
-        registerAll()
+        let changed = Self.actionsToReset(current: { shortcut(for: $0) }, trusted: trusted)
+        changed.forEach(store)
+        // Storing a binding unregisters the one it replaces, even when that is
+        // another action's too: putting back a hotkey that had been given
+        // Panic's keys used to switch Panic off. Storing the others again
+        // registers them. The package could also register whatever is stored,
+        // but by now that may be a key somebody needs for typing.
+        HotkeyAction.allCases.filter { !registry.isRegistered(Self.name(for: $0)) }.forEach(store)
         return changed
     }
-
-    /// Has to follow every change. Storing a binding unregisters the one it
-    /// replaces, even when that is another action's too, so putting back a
-    /// hotkey that had been given Panic's keys used to switch Panic off.
-    private func registerAll() { registry.registerStored(Self.names) }
 
     func register(trusted: [String: String]?) {
         resetActions = reconcile(trusted: trusted)
@@ -167,21 +185,8 @@ final class HotkeyManager {
         return out
     }
 
-    /// Rebind an action. The package persists this and updates the live binding
-    /// for the handler already registered in `register()`.
-    func setShortcut(_ shortcut: KeyboardShortcuts.Shortcut, for action: HotkeyAction) {
-        registry.setShortcut(shortcut, for: Self.name(for: action))
-        registerAll()
-    }
-
     /// The currently bound shortcut for an action, if any.
     func shortcut(for action: HotkeyAction) -> KeyboardShortcuts.Shortcut? {
         registry.shortcut(for: Self.name(for: action))
-    }
-
-    /// Restore every binding to the defaults declared above.
-    func resetToDefaults() {
-        for name in Self.names { registry.setShortcut(name.defaultShortcut, for: name) }
-        registerAll()
     }
 }

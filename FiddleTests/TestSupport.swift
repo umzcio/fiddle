@@ -67,6 +67,8 @@ final class FakeHotkeys: HotkeyRegistry {
     private(set) var registered: Set<Shortcut> = []
     private var actions: [Name: () -> Void] = [:]
     private var onChange: (() -> Void)?
+    /// Another program that is quick to answer whatever fiddle stores.
+    var afterStoring: (() -> Void)?
 
     init() {
         for action in HotkeyAction.allCases {
@@ -80,11 +82,12 @@ final class FakeHotkeys: HotkeyRegistry {
         if let old = stored[name] { registered.remove(old) }
         if let shortcut { registered.insert(shortcut) }
         stored[name] = shortcut
+        afterStoring?()
     }
-    func registerStored(_ names: [Name]) { registered.formUnion(names.compactMap { stored[$0] }) }
+    func isRegistered(_ name: Name) -> Bool { stored[name].map(registered.contains) ?? false }
     func onKeyDown(for name: Name, action: @escaping () -> Void) {
         actions[name] = action
-        registerStored([name])
+        if let shortcut = stored[name] { registered.insert(shortcut) }
     }
     func observe(_ names: [Name], onChange: @escaping @MainActor () -> Void) { self.onChange = onChange }
 
