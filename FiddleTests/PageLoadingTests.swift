@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import WebKit
 import XCTest
 @testable import Fiddle
@@ -331,6 +332,79 @@ final class PageLoadingTests: XCTestCase {
             [document.getElementById('mpSel').selectedOptions[0].textContent, state.macros.find(m => m.id === starts).name]
             """) as? [String]
         XCTAssertEqual(result, ["Second", "Second"])
+    }
+
+    // MARK: - The key to press
+
+    /// A key going down on a keyboard, sent to the page alone.
+    private func pressKey(_ keyCode: Int, in bridge: FiddleBridge) {
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                           isARepeat: false, keyCode: UInt16(keyCode)) else { return XCTFail("no event") }
+        bridge.webView.keyDown(with: event)
+    }
+
+    func testChoosingEnterPressesEnter() async throws {
+        let mac = FakeMac()
+        mac.permissions.accessibility = true
+        let controller = FiddleController.forTesting(on: mac)
+        defer { controller.handle(.stop) }
+        controller.store.setPref("device", .string("keyboard"))
+        controller.store.setKeyboard(KeyboardConfig(combo: "Space", intervalMs: 10, repeat: .times, times: 1))
+        let bridge = try await openPage(controller)
+        _ = try await bridge.webView.evaluateJavaScript("selectCat('clicker', true); document.getElementById('kKey').click(); true")
+        pressKey(kVK_Return, in: bridge)
+        try await eventually("a chosen key is saved") { controller.store.settings.keyboard.combo != "Space" }
+        let shown = try await bridge.webView.evaluateJavaScript("document.getElementById('kKey').textContent") as? String
+        XCTAssertEqual(shown, "Enter")
+        _ = try await bridge.webView.evaluateJavaScript("document.getElementById('startBtn').click(); true")
+        try await eventually("a key is pressed") { !mac.keys.presses.isEmpty }
+        XCTAssertEqual(mac.keys.presses.map { Int($0.keyCode) }, [kVK_Return])
+    }
+
+    // The page goes by the names WebKit gives the keys, and fiddle by its own
+    // table of those names. A key missing from it was shown but not pressed.
+    func testEveryKeyThatCanBeChosenIsTheOneThatIsPressed() async throws {
+        let bridge = try await openPage(.forTesting())
+        _ = try await bridge.webView.evaluateJavaScript("var codes = []; window.addEventListener('keydown', e => { codes.push(e.code); e.preventDefault(); }, true); true")
+        for keyCode in 0..<128 { pressKey(keyCode, in: bridge) }
+        var codes: [String] = []
+        for _ in 0..<500 where codes.count < 128 {
+            try await Task.sleep(for: .milliseconds(10))
+            codes = try await bridge.webView.evaluateJavaScript("codes") as? [String] ?? []
+        }
+        XCTAssertEqual(codes.count, 128)
+        let chosen = try await bridge.webView.evaluateJavaScript("""
+            state.device = 'keyboard';
+            selectCat('clicker');
+            codes.map(code => {
+                state.keyboard.combo = '';
+                viewKeyboard();
+                document.getElementById('kKey').click();
+                document.dispatchEvent(new KeyboardEvent('keydown', { code: code }));
+                return state.keyboard.combo;
+            })
+            """) as? [String] ?? []
+        for (keyCode, combo) in chosen.enumerated() where !combo.isEmpty {
+            XCTAssertEqual(HotkeyCombo.parse(combo)?.carbonKeyCode, keyCode, combo)
+        }
+        XCTAssertEqual(Set(chosen).subtracting([""]), Set(HotkeyCombo.codeToKey.keys).subtracting(["Escape"]), "Escape is how to cancel")
+    }
+
+    func testAKeyFiddleCannotPressIsNotTaken() async throws {
+        let bridge = try await openPage(.forTesting())
+        let result = try await bridge.webView.evaluateJavaScript("""
+            function down(code, repeat) { document.dispatchEvent(new KeyboardEvent('keydown', { code: code, repeat: !!repeat })); return state.keyboard.combo; }
+            state.device = 'keyboard';
+            selectCat('clicker');
+            document.getElementById('kKey').click();
+            var asking = document.getElementById('kKey').textContent;
+            var held = down('Enter', true);   // from pressing the keycap itself
+            var refused = down('AudioVolumeUp');
+            var told = document.getElementById('kKey')?.textContent;
+            [held, refused, String(told !== asking && told !== 'Space'), down('NumpadEnter'), document.getElementById('kKey').textContent]
+            """) as? [String]
+        XCTAssertEqual(result, ["Space", "Space", "true", "NumpadEnter", "Num Enter"])
     }
 
     func testAKeyBeingChosenIsNotTakenFromTheName() async throws {

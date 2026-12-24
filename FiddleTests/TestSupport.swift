@@ -111,6 +111,7 @@ final class FakeHotkeys: HotkeyRegistry {
 @MainActor
 final class FakeMac {
     let hotkeys = FakeHotkeys()
+    let keys = RecordingKeyPoster()
     /// What the user has been asked, and how they answer: they say no to
     /// everything they can, which includes quitting, until a test says otherwise.
     private(set) var asked: [FiddleController.Question] = []
@@ -130,7 +131,7 @@ final class FakeMac {
               jiggleEngine: JiggleEngine(mover: RecordingMover()),
               antiAFKEngine: AntiAFKEngine(mover: RecordingMover()),
               playbackEngine: PlaybackEngine(poster: RecordingPoster()),
-              keyEngine: KeyEngine(poster: RecordingKeyPoster()),
+              keyEngine: KeyEngine(poster: keys),
               ask: { [self] question in
                   asked.append(question)
                   return answer(question)

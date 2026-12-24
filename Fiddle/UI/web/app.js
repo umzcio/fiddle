@@ -233,6 +233,8 @@
       e.preventDefault(); e.stopPropagation();
       const code=e.code;
       if(/^(Control|Shift|Alt|Meta)(Left|Right)$/.test(code) || code==='CapsLock') return;
+      if(e.repeat) return; // still held down from pressing the keycap itself
+      if(!keyNames[code]){ btn.textContent='not that key, press another…'; return; }
       const mods=[];
       if(e.ctrlKey) mods.push('ctrl');
       if(e.altKey)  mods.push('opt');
@@ -694,21 +696,25 @@
     if(reset) reset.onclick=resetHotkeys;
   }
 
+  // The keys fiddle can press, by KeyboardEvent.code, and what a keycap says for
+  // them. The same keys as in HotkeyCombo.codeToKey: any other would be shown
+  // but not pressed.
+  const keyNames={Escape:'⎋',Space:'Space',Tab:'⇥',Backspace:'⌫',Enter:'Enter',Delete:'⌦',
+    Home:'Home',End:'End',PageUp:'Page Up',PageDown:'Page Down',
+    ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',
+    Minus:'-',Equal:'=',BracketLeft:'[',BracketRight:']',Backslash:'\\',
+    Semicolon:';',Quote:"'",Comma:',',Period:'.',Slash:'/',Backquote:'`',
+    NumpadDecimal:'Num .',NumpadAdd:'Num +',NumpadSubtract:'Num -',NumpadMultiply:'Num *',
+    NumpadDivide:'Num /',NumpadEqual:'Num =',NumpadEnter:'Num Enter',NumLock:'Num Clear'};
+  for(const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') keyNames['Key'+c]=c;
+  for(let n=0;n<10;n++){ keyNames['Digit'+n]=String(n); keyNames['Numpad'+n]='Num '+n; }
+  for(let n=1;n<=20;n++) keyNames['F'+n]='F'+n;
+
   // Render a combo token string ("ctrl+opt+KeyP") into spaced keycap glyphs.
   function comboGlyphs(token){
     if(!token) return '?';
     const mod={ctrl:'⌃',opt:'⌥',shift:'⇧',cmd:'⌘'};
-    const special={Escape:'⎋',Space:'Space',Tab:'⇥',Backspace:'⌫',
-      ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',
-      Minus:'-',Equal:'=',BracketLeft:'[',BracketRight:']',Backslash:'\\',
-      Semicolon:';',Quote:"'",Comma:',',Period:'.',Slash:'/',Backquote:'`'};
-    return token.split('+').map(t=>{
-      if(mod[t]) return mod[t];
-      if(special[t]) return special[t];
-      if(/^Key([A-Z])$/.test(t)) return t.slice(3);
-      if(/^Digit([0-9])$/.test(t)) return t.slice(5);
-      return esc(t); // F1..F12 and anything else, shown literally
-    }).join(' ');
+    return token.split('+').map(t=>mod[t] || keyNames[t] || esc(t)).join(' ');
   }
 
   // Live capture of a new combo on a clicked keycap.

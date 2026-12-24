@@ -84,12 +84,6 @@ or its own reviewed change.
   spot picked in Advanced (seen in a real run, 2026-12-23). Needs a decision
   whether the hotkey follows the interface mode or the stored settings.
 
-- **Keyboard mode presses Space instead of a key fiddle has no name for.**
-  The page accepts any key, but Enter, the number pad, forward delete, Home,
-  End, Page Up and Page Down are missing from `HotkeyCombo.codeToKey`, and
-  `KeyboardConfig` turns an unknown key into Space. The page goes on showing
-  the chosen one. Add them to the table, and have the page refuse the rest.
-
 - **Two small gaps in Undo.** While a profile or macro is being named, the
   Undo message behind the dialog cannot be clicked and its 6 seconds run on.
   And Record makes a waiting Clear final even if the recording then cannot
@@ -117,3 +111,8 @@ or its own reviewed change.
   the light follows what is still running instead of the view on screen. The
   same mistake kept the jiggler hotkey from stopping the jiggler, and the
   check for a revoked Accessibility permission from seeing the run.
+
+- **Keyboard mode pressed Space instead of a key fiddle had no name for.**
+  Fixed on the fix-enter-key-and-simple-hotkey branch (2026-12-23): Enter, the
+  number pad, forward delete, Home, End, Page Up, Page Down and F13 to F20 are
+  in `HotkeyCombo.codeToKey` now, and the page refuses any key that is not.

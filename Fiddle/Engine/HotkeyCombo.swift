@@ -15,7 +15,8 @@ import KeyboardShortcuts
 
 enum HotkeyCombo {
     /// JS KeyboardEvent.code -> KeyboardShortcuts.Key. Single source of truth;
-    /// the reverse lookup is derived from this table.
+    /// the reverse lookup is derived from this table. The page names the same
+    /// keys (`keyNames` in app.js) and lets no other be chosen to press.
     static let codeToKey: [String: KeyboardShortcuts.Key] = [
         "KeyA": .a, "KeyB": .b, "KeyC": .c, "KeyD": .d, "KeyE": .e, "KeyF": .f,
         "KeyG": .g, "KeyH": .h, "KeyI": .i, "KeyJ": .j, "KeyK": .k, "KeyL": .l,
@@ -27,13 +28,23 @@ enum HotkeyCombo {
         "Digit8": .eight, "Digit9": .nine,
         "F1": .f1, "F2": .f2, "F3": .f3, "F4": .f4, "F5": .f5, "F6": .f6,
         "F7": .f7, "F8": .f8, "F9": .f9, "F10": .f10, "F11": .f11, "F12": .f12,
+        "F13": .f13, "F14": .f14, "F15": .f15, "F16": .f16, "F17": .f17, "F18": .f18,
+        "F19": .f19, "F20": .f20,
         "Escape": .escape, "Space": .space, "Tab": .tab, "Backspace": .delete,
+        "Enter": .return, "Delete": .deleteForward,
+        "Home": .home, "End": .end, "PageUp": .pageUp, "PageDown": .pageDown,
         "ArrowUp": .upArrow, "ArrowDown": .downArrow,
         "ArrowLeft": .leftArrow, "ArrowRight": .rightArrow,
         "Minus": .minus, "Equal": .equal,
         "BracketLeft": .leftBracket, "BracketRight": .rightBracket,
         "Backslash": .backslash, "Semicolon": .semicolon, "Quote": .quote,
         "Comma": .comma, "Period": .period, "Slash": .slash, "Backquote": .backtick,
+        "Numpad0": .keypad0, "Numpad1": .keypad1, "Numpad2": .keypad2, "Numpad3": .keypad3,
+        "Numpad4": .keypad4, "Numpad5": .keypad5, "Numpad6": .keypad6, "Numpad7": .keypad7,
+        "Numpad8": .keypad8, "Numpad9": .keypad9, "NumpadDecimal": .keypadDecimal,
+        "NumpadAdd": .keypadPlus, "NumpadSubtract": .keypadMinus,
+        "NumpadMultiply": .keypadMultiply, "NumpadDivide": .keypadDivide,
+        "NumpadEqual": .keypadEquals, "NumpadEnter": .keypadEnter, "NumLock": .keypadClear,
     ]
 
     /// Carbon virtual keycode -> JS code token, derived from `codeToKey`.
