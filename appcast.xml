@@ -3,12 +3,12 @@
     <channel>
         <title>Fiddle</title>
         <item>
-            <title>1.1.6</title>
-            <pubDate>Wed, 23 Dec 2026 19:01:48 -0700</pubDate>
-            <sparkle:version>18</sparkle:version>
-            <sparkle:shortVersionString>1.1.6</sparkle:shortVersionString>
+            <title>1.1.7</title>
+            <pubDate>Wed, 23 Dec 2026 22:03:32 -0700</pubDate>
+            <sparkle:version>19</sparkle:version>
+            <sparkle:shortVersionString>1.1.7</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/umzcio/fiddle/releases/download/v1.1.6/Fiddle-1.1.6.dmg" length="5633127" type="application/octet-stream" sparkle:edSignature="fqKOcgl86WdtXIdqo9jsKt41J7wmflpkj3HXHSAAUNrfzcxnhk9wLwOYuiXbxAPvppj25hqVgcz4sJ4LXTYCAg=="/>
+            <enclosure url="https://github.com/umzcio/fiddle/releases/download/v1.1.7/Fiddle-1.1.7.dmg" length="5653863" type="application/octet-stream" sparkle:edSignature="RcOauv9S0/6KAikgsq+KBK4vU8L7d/Ht5imGxjczahcRzQs07RDDUy3lpzDqUf0cPS4mhG8+9wm9nWQzj/m3CA=="/>
         </item>
     </channel>
 </rss>
