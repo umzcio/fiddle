@@ -78,11 +78,15 @@ or its own reviewed change.
   after a relaunch and after the window has been closed long enough for its
   page to be unloaded. Cosmetic; distinguishing them needs a UI-only pref.
 
-- **Simple mode's start hotkey can click somewhere else than its START.**
-  Simple mode has no position controls and promises the cursor, and START
-  there sends that. The hotkey starts with the stored settings, which keep a
-  spot picked in Advanced (seen in a real run, 2026-12-23). Needs a decision
-  whether the hotkey follows the interface mode or the stored settings.
+- **The popover's START overwrites what was set in Advanced.** With the window
+  in Advanced mode, a START in the popover saves its interval, "until stopped"
+  and the cursor as the position, and a new rate there saves the first two.
+  The start hotkey then does the same as the popover, which someone who uses
+  only the popover needs, but whoever set a spot in Advanced has to set it again.
+
+- **A rate with decimals is saved as a whole number.** After typing 2.5 per
+  second in Simple mode, START goes by 2.5 until the page is loaded again and
+  shows 3. The start hotkey goes by 3 at once.
 
 - **Two small gaps in Undo.** While a profile or macro is being named, the
   Undo message behind the dialog cannot be clicked and its 6 seconds run on.
@@ -116,3 +120,9 @@ or its own reviewed change.
   Fixed on the fix-enter-key-and-simple-hotkey branch (2026-12-23): Enter, the
   number pad, forward delete, Home, End, Page Up, Page Down and F13 to F20 are
   in `HotkeyCombo.codeToKey` now, and the page refuses any key that is not.
+
+- **Simple mode's start hotkey did something else than its START.** Fixed on
+  the fix-enter-key-and-simple-hotkey branch (2026-12-23). It went by the
+  interval, repeat count and position set in Advanced, and could start another
+  mode altogether. It starts what Simple mode shows now (`hotkeyRun`). START
+  there also overwrote those Advanced settings; now only the rate is saved.

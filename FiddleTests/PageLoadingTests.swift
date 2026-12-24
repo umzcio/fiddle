@@ -334,6 +334,59 @@ final class PageLoadingTests: XCTestCase {
         XCTAssertEqual(result, ["Second", "Second"])
     }
 
+    // START sends what is on screen. The hotkey goes by what is stored, also
+    // when there is no page.
+    func testTheStartHotkeyStartsWhatStartWould() async throws {
+        let controller = FiddleController.forTesting()
+        controller.store.setClicker(ClickerConfig(intervalMs: 2000, button: .right, clickType: .double, repeat: .times, times: 3,
+                                                  position: .fixed, x: 11, y: 22, rate: 7, rateUnit: "minute"))
+        controller.store.setRecorder(RecorderConfig(repeat: .times, times: 4))
+        let bridge = try await openPage(controller)
+        _ = try await bridge.webView.evaluateJavaScript("""
+            var handler = window.webkit.messageHandlers.fiddle, post = handler.postMessage.bind(handler), started;
+            handler.postMessage = m => { if (m.type === 'start') started = m; else post(m); };
+            function click(what) { document.querySelector(what).click(); }
+            function enter(id, value) {
+                var field = document.getElementById(id);
+                field.value = value;
+                field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input'));
+            }
+            true
+            """)
+        func after(_ step: String) async throws -> (mode: AutomationMode, config: Config) {
+            let sent = try await bridge.webView.evaluateJavaScript("\(step); click('#startBtn'); started")
+            guard case .start(let mode, let config) = try Bridge.decodeCommand(from: sent as Any) else { throw CancellationError() }
+            try await eventually("the hotkey starts \(config) after \(step)") { controller.hotkeyRun == (mode, config) }
+            return (mode, config)
+        }
+        let simple = "click('#modeToggle [data-v=simple]')", advanced = "click('#modeToggle [data-v=advanced]')"
+        var clicker = controller.store.settings.clicker
+        func byRate(_ intervalMs: Int) -> Config {
+            var clicker = clicker
+            (clicker.intervalMs, clicker.repeat, clicker.position) = (intervalMs, .until, .current)
+            return .clicker(clicker)
+        }
+
+        var run = try await after("click('.app[data-cat=recorder]')")
+        XCTAssertEqual(run.mode, .recorder)
+        run = try await after(simple)
+        XCTAssertEqual(run.config, byRate(8571))
+        run = try await after("click('#simpleTab [data-v=jiggle]')")
+        XCTAssertEqual(run.mode, .jiggler)
+        run = try await after(advanced)
+        XCTAssertEqual(run.mode, .recorder, "the view from before")
+        run = try await after("click('.app[data-cat=clicker]')")
+        XCTAssertEqual(run.config, .clicker(clicker), "as it was set here")
+        run = try await after("enter('iv-s', '5'); \(simple)")
+        XCTAssertEqual(run.mode, .jiggler, "the tab from before")
+        run = try await after("click('#simpleTab [data-v=click]'); enter('sc-unit', 'second'); enter('sc-rate', '4')")
+        (clicker.rate, clicker.rateUnit) = (4, "second")
+        XCTAssertEqual(run.config, byRate(250))
+        run = try await after(advanced)
+        clicker.intervalMs = 5000
+        XCTAssertEqual(run.config, .clicker(clicker), "an edit made just before leaving is kept too")
+    }
+
     // MARK: - The key to press
 
     /// A key going down on a keyboard, sent to the page alone.

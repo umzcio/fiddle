@@ -87,9 +87,10 @@ struct ClickerConfig: Codable, Equatable {
     var position: PositionMode
     var x: Int
     var y: Int
-    // UI-only: simple mode / popover express speed as a continuous rate
-    // (clicks per second/minute). The engine still drives off intervalMs;
-    // these persist so the rate UI restores. Default 5 per minute.
+    // Simple mode and the popover express speed as a continuous rate (clicks
+    // per second/minute). The engine still drives off intervalMs; these persist
+    // so the rate UI restores, and for the start hotkey in Simple mode. Default
+    // 5 per minute.
     var rate: Int = 5
     var rateUnit: String = "minute"
 }

@@ -127,6 +127,54 @@ final class FiddleControllerTests: XCTestCase {
         XCTAssertEqual(controller.loadFakePage().status, .idle)
     }
 
+    /// Set in Advanced, and not what Simple mode shows, which is the rate.
+    private let atASpot = ClickerConfig(intervalMs: 3_600_000, button: .left, clickType: .single, repeat: .times, times: 1,
+                                        position: .fixed, x: 11, y: 22, rate: 100, rateUnit: "second")
+
+    func testInSimpleModeTheStartHotkeyStartsWhatItShows() async throws {
+        for shownLast in AutomationMode.allCases {
+            let mac = FakeMac(), page = FakePage()
+            mac.permissions.accessibility = true
+            mac.clicks.location = CGPoint(x: 5, y: 6)
+            let controller = FiddleController.forTesting(on: mac)
+            defer { controller.handle(.stop) }
+            controller.addSink(page)
+            controller.handle(.updateConfig(mode: .clicker, config: .clicker(atASpot)))
+            open(shownLast, in: controller)
+            controller.handle(.setPref(key: "interfaceMode", value: .string("simple")))
+            mac.hotkeys.press(.init(.f6))
+            XCTAssertEqual(page.status, .running, "\(shownLast)")
+            XCTAssertEqual(controller.store.settings.prefs.lastMode, shownLast == .jiggler ? "jiggler" : "clicker")
+            guard shownLast != .jiggler else { continue }
+            try await eventually("it goes on clicking") { mac.clicks.clicks.count > 2 }
+            XCTAssertEqual(Set(mac.clicks.clicks.map(\.point.x)), [5], "at the cursor")
+        }
+    }
+
+    func testSimpleModeSavesOnlyItsRate() {
+        let mac = FakeMac(), popover = FakePage()
+        mac.permissions.accessibility = true
+        let controller = FiddleController.forTesting(on: mac)
+        defer { controller.handle(.stop) }
+        controller.addSink(popover)
+        controller.handle(.updateConfig(mode: .clicker, config: .clicker(atASpot)))
+        controller.handle(.setPref(key: "interfaceMode", value: .string("simple")))
+        mac.hotkeys.press(.init(.f6))
+        XCTAssertEqual(controller.store.settings.clicker, atASpot, "the hotkey")
+
+        // As the page sends it.
+        var sent = atASpot, expected = atASpot
+        (sent.intervalMs, sent.repeat, sent.position, sent.rate) = (20, .until, .current, 50)
+        expected.rate = 50
+        controller.handle(.start(mode: .clicker, config: .clicker(sent)))
+        XCTAssertEqual(controller.store.settings.clicker, expected, "START")
+        (sent.intervalMs, sent.rate, sent.rateUnit) = (15_000, 4, "minute")
+        (expected.rate, expected.rateUnit) = (4, "minute")
+        controller.handle(.updateConfig(mode: .clicker, config: .clicker(sent)))
+        XCTAssertEqual(controller.store.settings.clicker, expected, "a new rate")
+        XCTAssertEqual(popover.clicker, expected, "the other page is told what was saved")
+    }
+
     func testLosingAccessibilityStopsOnlyWhatNeedsIt() {
         let mac = FakeMac()
         let controller = FiddleController.forTesting(on: mac)

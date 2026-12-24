@@ -790,6 +790,9 @@
     });
   }
 
+  // The start hotkey starts what was shown last.
+  function sendTab(){ send({type:'setPref', key:'lastMode', value:currentMode()}); }
+
   function viewSimple(){
     const tab=state.simpleTab, c=state.clicker, j=state.jiggler;
     const body = tab==='click'
@@ -809,7 +812,7 @@
       `<div class="group"><h4>Run</h4>
         <div class="row"><span class="hint">Press the flame to ${tab==='click'?'click at the cursor':'jiggle'}, again to stop. Or use the panic key.</span></div>
       </div>`;
-    seg('simpleTab', v=>{ state.simpleTab=v; send({type:'setPref', key:'lastMode', value: v==='jiggle'?'jiggler':'clicker'}); viewSimple(); applyBanner(); });
+    seg('simpleTab', v=>{ state.simpleTab=v; sendTab(); viewSimple(); applyBanner(); });
     if(tab==='click'){ bind('sc-rate', v=>{c.rate=Math.max(1,+v||1); persist();}); bindSel('sc-unit', v=>{c.rateUnit=v; persist();}); }
     else { bind('sj-s', v=>{j.secs=+v||0; persist();}); }
   }
@@ -843,7 +846,7 @@
         <div class="row"><button class="btn-reset" id="mOpen">Open fiddle</button>
           <button class="btn-reset" id="mQuit">Quit</button></div>
       </div>`;
-    seg('mTab', v=>{ state.simpleTab=v; send({type:'setPref', key:'lastMode', value: v==='jiggle'?'jiggler':'clicker'}); viewMenubar(); applyBanner(); });
+    seg('mTab', v=>{ state.simpleTab=v; sendTab(); viewMenubar(); applyBanner(); });
     if(tab==='click'){ bind('mc-rate', v=>{c.rate=Math.max(1,+v||1); persist();}); bindSel('mc-unit', v=>{c.rateUnit=v; persist();}); }
     else { bind('mj-s', v=>{j.secs=+v||0; persist();}); }
     document.getElementById('mOpen').onclick=()=>send({type:'window', action:'showWindow'});
@@ -853,12 +856,13 @@
   }
 
   function setMode(mode){
+    flushPersist(); // an edit still waiting was made in the mode being left
     state.prefs.interfaceMode = mode;
     send({type:'setPref', key:'interfaceMode', value:mode});
-    applyMode(mode);
+    applyMode(mode, true);
   }
 
-  function applyMode(mode){
+  function applyMode(mode, fromUser){
     const simple = mode==='simple';
     document.body.dataset.mode = simple ? 'simple' : 'advanced';
     if(simple){
@@ -868,8 +872,9 @@
       document.getElementById('catSub').innerHTML = 'Auto Click and Jiggle';
       viewSimple();
       applyBanner();
+      if(fromUser) sendTab();
     } else {
-      selectCat(state.cat==='simple' ? state.advancedCat : state.cat);
+      selectCat(state.cat==='simple' ? state.advancedCat : state.cat, fromUser);
     }
     const mt=document.getElementById('modeToggle');
     if(mt) mt.querySelectorAll('button').forEach(b=>{

@@ -380,14 +380,16 @@ final class FiddleController {
         if c.repeat == .until { c.times = standard.times }
         // Simple mode and the popover go by the rate, so it has to be one that
         // gives the interval. The page works that out before it rounds the rate.
-        func interval(at rate: Double) -> Double {
-            max(10, ((c.rateUnit == "second" ? 1000 : 60_000) / max(1, rate)).rounded())
-        }
         let rate = Double(c.rate)
-        if !(interval(at: rate + 0.5)...interval(at: rate - 0.5)).contains(Double(c.intervalMs)) {
+        if !(interval(at: rate + 0.5, per: c.rateUnit)...interval(at: rate - 0.5, per: c.rateUnit)).contains(c.intervalMs) {
             (c.rate, c.rateUnit) = (standard.rate, standard.rateUnit)
         }
         return c
+    }
+
+    /// The interval in ms that the page gets from a rate.
+    private static func interval(at rate: Double, per unit: String) -> Int {
+        max(10, Int(((unit == "second" ? 1000 : 60_000) / max(1, rate)).rounded()))
     }
 
     static func asDescribed(_ keyboard: KeyboardConfig) -> KeyboardConfig {
@@ -439,7 +441,8 @@ final class FiddleController {
                 start(mode: mode, config: config, fromUI: true)
             }
         case .stop:                           stopAll()
-        case .updateConfig(let mode, let config):
+        case .updateConfig(let mode, let sent):
+            let config = toSave(sent)
             // Persist AND sync the other live surface (main window or menu-bar
             // popover); otherwise its stale form state overwrites this edit on
             // its next start.
@@ -555,7 +558,7 @@ final class FiddleController {
         // synthesized events tagged and filtered, a recording session mixing
         // live engine output makes no sense. End and persist it first.
         if clickRecorder.isRecording { endRecording() }
-        saveConfig(mode: mode, config: config)
+        saveConfig(mode: mode, config: toSave(config))
         stopEngines()
         // Everything is stopped now; say so before the guards below can bail.
         // Without this, an early return (permission denied, empty recording,
@@ -657,15 +660,28 @@ final class FiddleController {
         setStatus(.idle)
     }
 
-    /// Start the last-used mode, or stop if already running. Used by the
+    /// Start `hotkeyRun`, or stop if already running. Used by the
     /// Start/Stop hotkey, which nobody watches, so it only starts a mode the
     /// user has started from fiddle's UI (see TrustState).
     func toggleStartStop() {
+        let run = hotkeyRun
         if status == .running {
             stopAll()
-        } else if hotkeyMayStart(lastMode) {
-            start(mode: lastMode, config: config(for: lastMode))
+        } else if hotkeyMayStart(run.mode) {
+            start(mode: run.mode, config: run.config)
         }
+    }
+
+    /// What the Start/Stop hotkey starts: the mode shown last, as it is set. In
+    /// Simple mode that is what START sends there: clicks at the cursor by the
+    /// rate, until stopped, or the jiggler.
+    var hotkeyRun: (mode: AutomationMode, config: Config) {
+        guard inSimpleMode else { return (lastMode, config(for: lastMode)) }
+        guard lastMode != .jiggler else { return (.jiggler, config(for: .jiggler)) }
+        var clicker = store.settings.clicker
+        clicker.intervalMs = Self.interval(at: Double(clicker.rate), per: clicker.rateUnit)
+        (clicker.repeat, clicker.position) = (.until, .current)
+        return (.clicker, .clicker(clicker))
     }
 
     /// Whether a hotkey may start this mode; if not, say why. Settings adopted
@@ -896,6 +912,18 @@ final class FiddleController {
         // Idle and its flame would restart instead of stop.
         send(.status(status), to: sink)
         send(.activity(list: activity.entries), to: sink)
+    }
+
+    private var inSimpleMode: Bool { store.settings.prefs.interfaceMode == "simple" }
+
+    /// What to save of a config from a page. All that Simple mode shows of the
+    /// clicker is its rate, so the interval, repeat count and position stay as
+    /// they were set in Advanced.
+    private func toSave(_ config: Config) -> Config {
+        guard inSimpleMode, case .clicker(let shown) = config else { return config }
+        var clicker = store.settings.clicker
+        (clicker.rate, clicker.rateUnit) = (shown.rate, shown.rateUnit)
+        return .clicker(clicker)
     }
 
     /// Persist a config edit. Returns false when the (mode, config) shapes do
