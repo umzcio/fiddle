@@ -52,14 +52,15 @@ final class FiddleController {
         if let sink { sink.emit(event) } else { broadcast(event) }
     }
 
-    /// Everything that reaches the Mac or the user. Tests replace the parts
-    /// they need to: a real click in a test would land on somebody's screen.
+    /// What clicks, types, moves the cursor or asks the user. Tests replace it:
+    /// a real click in a test would land on somebody's screen.
     @MainActor
     struct Parts {
         var permissions = PermissionsManager()
         var hotkeys = HotkeyManager()
         var clickEngine = ClickEngine()
         var jiggleEngine = JiggleEngine()
+        var antiAFKEngine = AntiAFKEngine()
         var playbackEngine = PlaybackEngine()
         var keyEngine = KeyEngine()
         /// Shows an alert until it is answered. True for its first button.
@@ -71,7 +72,7 @@ final class FiddleController {
     private let clickEngine: ClickEngine
     private let jiggleEngine: JiggleEngine
     private let wakeLockEngine = WakeLockEngine()
-    private let antiAFKEngine = AntiAFKEngine()
+    private let antiAFKEngine: AntiAFKEngine
     private let clickRecorder = ClickRecorder()
     private let playbackEngine: PlaybackEngine
     private let keyEngine: KeyEngine
@@ -157,6 +158,7 @@ final class FiddleController {
         hotkeys = parts.hotkeys
         clickEngine = parts.clickEngine
         jiggleEngine = parts.jiggleEngine
+        antiAFKEngine = parts.antiAFKEngine
         playbackEngine = parts.playbackEngine
         keyEngine = parts.keyEngine
         ask = parts.ask

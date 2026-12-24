@@ -78,6 +78,18 @@ or its own reviewed change.
   after a relaunch and after the window has been closed long enough for its
   page to be unloaded. Cosmetic; distinguishing them needs a UI-only pref.
 
+- **Simple mode's start hotkey can click somewhere else than its START.**
+  Simple mode has no position controls and promises the cursor, and START
+  there sends that. The hotkey starts with the stored settings, which keep a
+  spot picked in Advanced (seen in a real run, 2026-12-23). Needs a decision
+  whether the hotkey follows the interface mode or the stored settings.
+
+- **Keyboard mode presses Space instead of a key fiddle has no name for.**
+  The page accepts any key, but Enter, the number pad, forward delete, Home,
+  End, Page Up and Page Down are missing from `HotkeyCombo.codeToKey`, and
+  `KeyboardConfig` turns an unknown key into Space. The page goes on showing
+  the chosen one. Add them to the table, and have the page refuse the rest.
+
 - **Two small gaps in Undo.** While a profile or macro is being named, the
   Undo message behind the dialog cannot be clicked and its 6 seconds run on.
   And Record makes a waiting Clear final even if the recording then cannot

@@ -106,7 +106,8 @@ final class FakeHotkeys: HotkeyRegistry {
 }
 
 /// The Mac and its user, as far as a controller can tell. Nothing a controller
-/// does here clicks, types, asks for a permission or opens an alert.
+/// does here clicks, types, moves the cursor, asks for a permission or opens an
+/// alert.
 @MainActor
 final class FakeMac {
     let hotkeys = FakeHotkeys()
@@ -127,6 +128,7 @@ final class FakeMac {
               hotkeys: HotkeyManager(registry: hotkeys),
               clickEngine: ClickEngine(poster: RecordingClickPoster()),
               jiggleEngine: JiggleEngine(mover: RecordingMover()),
+              antiAFKEngine: AntiAFKEngine(mover: RecordingMover()),
               playbackEngine: PlaybackEngine(poster: RecordingPoster()),
               keyEngine: KeyEngine(poster: RecordingKeyPoster()),
               ask: { [self] question in
