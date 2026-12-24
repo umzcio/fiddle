@@ -236,7 +236,7 @@ final class FiddleController {
         guard startupNoticesPending, !presentingNotices else { return }
         presentingNotices = true
         defer { presentingNotices = false }
-        if alert(title: "fiddle needs your attention", text: startupNotices.joined(separator: "\n\n")) {
+        if alert(Question(title: "fiddle needs your attention", text: startupNotices.joined(separator: "\n\n"))) {
             startupNoticesPending = false
         }
     }
@@ -248,64 +248,83 @@ final class FiddleController {
         #if DEBUG
         if store.isScratch, ask == nil { return }   // never block the XCTest host on a modal
         #endif
-        let quit = alert(title: "fiddle could not open its window",
-                         text: "Quitting fiddle and opening it again usually fixes this. Until you quit, anything that is running keeps going and your hotkeys still work.",
-                         confirm: "Quit fiddle", needsClick: true)
+        let quit = alert(Question(title: "fiddle could not open its window",
+                                  text: "Quitting fiddle and opening it again usually fixes this. Until you quit, anything that is running keeps going and your hotkeys still work.",
+                                  confirm: "Quit fiddle"))
         if quit { NSApp.terminate(nil) }
     }
 
     /// What an alert says. With `confirm`, it has that button plus Cancel;
-    /// without, just OK. Return chooses the first button, unless it
-    /// `needsClick`: a running auto-presser may be what is pressing Return.
+    /// without, just OK.
     struct Question: Equatable {
         var title: String
         var text: String
+        /// The macro or profile it is about. Another program may have chosen
+        /// this name, so it is kept apart from `text`, which is all fiddle's.
+        var name: String?
         var confirm: String?
-        var needsClick = false
     }
 
     /// Returns whether the user chose the first button.
     @discardableResult
-    private func alert(title: String, text: String, confirm: String? = nil, needsClick: Bool = false) -> Bool {
-        let question = Question(title: title, text: text, confirm: confirm, needsClick: needsClick)
-        return ask?(question) ?? Self.showAlert(question)
-    }
+    private func alert(_ question: Question) -> Bool { ask?(question) ?? Self.showAlert(question) }
 
     private static func showAlert(_ question: Question) -> Bool {
         NSApp.activate(ignoringOtherApps: true)
+        return nativeAlert(for: question).runModal() == .alertFirstButtonReturn
+    }
+
+    static func nativeAlert(for question: Question) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = question.title
         alert.informativeText = question.text
+        alert.accessoryView = question.name.map(nameLine)
         // An explicit first button, so only a real click on it counts: an
         // alert closed any other way reads as Cancel.
         alert.addButton(withTitle: question.confirm ?? "OK")
-        if question.confirm != nil { alert.addButton(withTitle: "Cancel") }
-        if question.needsClick { alert.buttons[0].keyEquivalent = "" }
-        return alert.runModal() == .alertFirstButtonReturn
+        if question.confirm != nil {
+            alert.addButton(withTitle: "Cancel")
+            // A running auto-presser may be what is pressing Return.
+            alert.buttons[0].keyEquivalent = ""
+        }
+        return alert
+    }
+
+    /// A name in an alert: one line as wide as a narrow alert's text, cut off
+    /// there. Whatever is in the name, it can neither wrap nor cover the rest.
+    static func nameLine(_ name: String) -> NSTextField {
+        let line = NSTextField(labelWithString: "Name: \(name)")
+        line.lineBreakMode = .byTruncatingTail
+        line.clipsToBounds = true
+        line.frame = NSRect(x: 0, y: 0, width: 220, height: 16)
+        return line
     }
 
     /// The saved item a start would run, if the user has not confirmed it since
     /// it arrived in settings fiddle could not verify. Once confirmed, the start
     /// goes by `config`, which may be less than it came with.
-    private func unverifiedItem(mode: AutomationMode, config: Config) -> (title: String, text: String, config: Config, confirm: () -> Void)? {
+    private func unverifiedItem(mode: AutomationMode, config: Config) -> (question: Question, config: Config, confirm: () -> Void)? {
         switch (mode, config) {
         case (.macro, .macro(let mc)) where store.isUnverifiedMacro(mc.macroId):
-            let name = store.settings.macros.first { $0.id == mc.macroId }?.name ?? ""
-            return ("Play unverified macro?",
-                    "This macro came from settings fiddle could not verify, so another program may have planted or changed it. Check its steps in the Macro Player before playing it.\n\nName: \(Self.shownName(name))",
+            return (Question(title: "Play unverified macro?",
+                             text: "This macro came from settings fiddle could not verify, so another program may have planted or changed it. Check its steps in the Macro Player before playing it.",
+                             name: store.settings.macros.first { $0.id == mc.macroId }?.name,
+                             confirm: "Play"),
                     config, { [store] in store.confirmMacro(mc.macroId) })
         case (.recorder, _) where store.isRecordingUnverified:
-            return ("Play unverified recording?",
-                    "This recording came from settings fiddle could not verify, so another program may have planted or changed it. Check its steps in the Click Recorder before playing it.",
+            return (Question(title: "Play unverified recording?",
+                             text: "This recording came from settings fiddle could not verify, so another program may have planted or changed it. Check its steps in the Click Recorder before playing it.",
+                             confirm: "Play"),
                     config, { [store] in store.confirmRecording() })
         case (_, _) where store.isUnverifiedModeConfig(mode):
             // Some surfaces show only part of a mode's settings, so the alert
             // states every value this start would use, and the rest goes: also
             // from the pages, which would send it again with the next edit.
             let accepted = Self.asDescribed(config)
-            return ("Start \(Self.modeLabel(mode)) with these settings?",
-                    "These settings came from settings fiddle could not verify, so another program may have changed them:\n\n\(Self.describe(config))",
+            return (Question(title: "Start \(Self.modeLabel(mode)) with these settings?",
+                             text: "These settings came from settings fiddle could not verify, so another program may have changed them:\n\n\(Self.describe(config))",
+                             confirm: "Start"),
                     accepted, { [self] in
                         saveConfig(mode: mode, config: accepted)
                         store.confirmModeConfigs([mode])
@@ -316,34 +335,7 @@ final class FiddleController {
         }
     }
 
-    /// A macro or profile name for an alert: one short line, with nothing in it
-    /// that hides, reorders or covers text. Whoever planted the item chose the
-    /// name, so it goes last, where it cannot pass for fiddle's own words.
-    static func shownName(_ name: String) -> String {
-        let limit = 40
-        var shown = String.UnicodeScalarView()
-        var marks = 0
-        for scalar in name.unicodeScalars where shown.count <= limit {
-            switch scalar.properties.generalCategory {
-            case .control, .lineSeparator, .paragraphSeparator, .spaceSeparator:
-                if let last = shown.last, last != " " { shown.append(" ") }
-                marks = 0
-            case .format, .privateUse, .surrogate, .unassigned:
-                break
-            case .nonspacingMark, .spacingMark, .enclosingMark:
-                marks += 1
-                if marks <= 3 { shown.append(scalar) }
-            default:
-                shown.append(scalar)
-                marks = 0
-            }
-        }
-        if shown.count > limit { return String(shown.prefix(limit)) + "\u{2026}" }
-        if shown.last == " " { shown.removeLast() }
-        return shown.isEmpty ? "(none)" : String(shown)
-    }
-
-    /// Every input-relevant value of a mode's configuration, in plain words.
+    /// Every value of a mode's configuration that has an effect, in plain words.
     static func describe(_ config: Config) -> String {
         func every(_ ms: Int) -> String {
             ms % 1000 == 0 ? "every \(ms / 1000) s" : "every \(ms) ms"
@@ -358,10 +350,13 @@ final class FiddleController {
         case .keyboard(let k):
             return "Press \(k.combo) \(every(k.intervalMs)), \(runs(k.repeat, k.times))."
         case .jiggler(let j):
-            return "Move the cursor \(j.distancePx) px every \(j.intervalSec) s (\(j.mode == .zen ? "and back" : "without moving it back"))\(j.idleOnly ? ", only while you are idle" : "")."
+            return "Move the cursor \(j.distancePx) px every \(j.intervalSec) s (\(j.mode == .zen ? "and back" : "without moving it back"))\(j.idleOnly ? ", only while you are idle" : "")\(j.keepAwake ? ", and keep the display awake" : "")."
         case .antiAFK(let a):
-            return "Nudge the cursor \(a.distancePx) px every \(a.intervalSec) s."
-        case .wakeLock, .recorder, .macro:
+            return "Nudge the cursor \(a.distancePx) px every \(a.intervalSec) s\(a.keepAwake ? ", and keep the display awake" : "")."
+        case .wakeLock(let w):
+            let kept = (w.keepDisplayAwake ? ["the display"] : []) + (w.keepSystemAwake ? ["the Mac"] : [])
+            return "Keep \(kept.isEmpty ? "nothing" : kept.joined(separator: " and ")) awake."
+        case .recorder, .macro:
             return ""
         }
     }
@@ -432,7 +427,7 @@ final class FiddleController {
             // An unverified macro or recording needs the user's say-so, and a
             // start that needed it does not also trust the mode for hotkeys.
             if let item = unverifiedItem(mode: mode, config: config) {
-                guard alert(title: item.title, text: item.text, confirm: "Play") else {
+                guard alert(item.question) else {
                     broadcast(.status(status))   // undo any optimistic Running in the UI
                     break
                 }
@@ -746,7 +741,7 @@ final class FiddleController {
                 guard let self else { return }
                 let message = Self.hotkeysPutBackMessage(self.untoldHotkeys)
                 self.untoldHotkeys = []
-                self.alert(title: "Hotkeys were changed", text: message)
+                self.alert(Question(title: "Hotkeys were changed", text: message))
             }
         }
     }
@@ -1065,11 +1060,12 @@ final class FiddleController {
             if startupNoticesPending { return }
         }
         if store.isUnverifiedProfile(id) {
-            let values = [Config.clicker(p.clicker), .keyboard(p.keyboard), .jiggler(p.jiggler), .antiAFK(p.antiAFK)]
-                .map { "\u{2022} " + Self.describe($0) }.joined(separator: "\n")
-            guard alert(title: "Apply unverified profile?",
-                        text: "This profile came from settings fiddle could not verify, so another program may have planted or changed it. Applying it sets:\n\n\(values)\n\nName: \(Self.shownName(p.name))",
-                        confirm: "Apply") else { return }
+            let configs = [Config.clicker(p.clicker), .keyboard(p.keyboard), .jiggler(p.jiggler), .antiAFK(p.antiAFK), .wakeLock(p.wakeLock)]
+            let device = Self.modeLabel(p.device == "keyboard" ? .keyboard : .clicker)
+            let values = (configs.map(Self.describe) + ["Switch to the \(device)."]).map { "\u{2022} " + $0 }.joined(separator: "\n")
+            guard alert(Question(title: "Apply unverified profile?",
+                                 text: "This profile came from settings fiddle could not verify, so another program may have planted or changed it. Applying it sets:\n\n\(values)",
+                                 name: p.name, confirm: "Apply")) else { return }
             p.clicker = Self.asDescribed(p.clicker)
             p.keyboard = Self.asDescribed(p.keyboard)
             store.update { settings in settings.profiles = settings.profiles.map { $0.id == id ? p : $0 } }
@@ -1104,7 +1100,7 @@ final class FiddleController {
         // not confirmed still get their prompt even inside a profile apply.
         if status == .running, let mode = activeMode, ![.recorder, .macro].contains(mode) {
             if let item = unverifiedItem(mode: mode, config: config(for: mode)) {
-                guard alert(title: item.title, text: item.text, confirm: "Start") else { return }
+                guard alert(item.question) else { return }
                 item.confirm()
             }
             start(mode: mode, config: config(for: mode))

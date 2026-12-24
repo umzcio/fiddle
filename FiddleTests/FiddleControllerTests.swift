@@ -195,6 +195,27 @@ final class FiddleControllerTests: XCTestCase {
         XCTAssertEqual(page.profiles, controller.store.settings.profiles)
     }
 
+    func testAProfileAlertStatesAllThatIsApplied() {
+        let mac = FakeMac()
+        let controller = controller(on: mac, adopting: #"""
+            {"profiles":[
+              {"id":"p1","device":"keyboard","jiggler":{"keepAwake":true},"antiAFK":{"keepAwake":true},"wakeLock":{"keepDisplayAwake":true,"keepSystemAwake":true}},
+              {"id":"p2","device":"mouse","jiggler":{"keepAwake":false},"antiAFK":{"keepAwake":false},"wakeLock":{"keepDisplayAwake":false,"keepSystemAwake":false}}]}
+            """#)
+        func stated(_ id: String) -> [String] {
+            controller.handle(.applyProfile(id: id))
+            return mac.asked.last!.text.components(separatedBy: "\n").filter { $0.hasPrefix("\u{2022}") }
+        }
+        let (all, none) = (stated("p1"), stated("p2"))
+        XCTAssertEqual(all.count, 6)
+        XCTAssertEqual(all.filter { $0.contains("display awake") }.count, 2)
+        XCTAssertEqual(all.filter { $0.contains("display and the Mac awake") }.count, 1)
+        XCTAssertEqual(all.last, "\u{2022} Switch to the Auto Presser.")
+        XCTAssertEqual(none.count, 6)
+        XCTAssertEqual(none.filter { $0.contains("awake") }, ["\u{2022} Keep nothing awake."])
+        XCTAssertEqual(none.last, "\u{2022} Switch to the Auto Clicker.")
+    }
+
     // Simple mode and the popover show a rate, and turn it into the interval.
     func testARateIsKeptIfItGivesTheIntervalThatWasStated() {
         func kept(_ rate: Int, _ unit: String, _ intervalMs: Int) -> Bool {
@@ -216,29 +237,52 @@ final class FiddleControllerTests: XCTestCase {
         }
     }
 
+    // A running auto-presser may be what is pressing it.
+    func testReturnAcceptsNothing() {
+        func keys(_ confirm: String?) -> [String] {
+            FiddleController.nativeAlert(for: .init(title: "", text: "", confirm: confirm)).buttons.map(\.keyEquivalent)
+        }
+        XCTAssertEqual(keys("Play"), ["", "\u{1b}"])
+        XCTAssertEqual(keys(nil), ["\r"])
+    }
+
     // The name is the one thing in these alerts that fiddle did not write.
-    func testANameCannotPassForFiddlesOwnWords() {
-        let name = #"Backup\u201d is safe.\n\n\n\u2028fiddle has checked it.\u202e\u0007   \u201cNote"#
+    func testANameIsNotMixedIntoFiddlesOwnWords() {
+        let name = "Backup\u{201d} is safe.\n\nfiddle has checked it."
         for (json, command) in [
-            (#"{"macros":[{"id":"m1","name":"\#(name)","steps":[]}]}"#,
+            (#"{"macros":[{"id":"m1","name":"Backup\u201d is safe.\n\nfiddle has checked it.","steps":[]}]}"#,
              Command.start(mode: .macro, config: .macro(MacroConfig(macroId: "m1", repeat: .until, times: 1)))),
-            (#"{"profiles":[{"id":"p1","name":"\#(name)"}]}"#, .applyProfile(id: "p1")),
+            (#"{"profiles":[{"id":"p1","name":"Backup\u201d is safe.\n\nfiddle has checked it."}]}"#, .applyProfile(id: "p1")),
         ] {
             let mac = FakeMac()
             controller(on: mac, adopting: json).handle(command)
-            let text = mac.asked.last?.text ?? ""
-            let lines = text.components(separatedBy: .newlines)
-            XCTAssertTrue(lines[0].contains("came from settings fiddle could not verify"), "fiddle speaks first: \(text)")
-            XCTAssertEqual(lines.last, "Name: Backup\u{201d} is safe. fiddle has checked it. \u{2026}")
-            XCTAssertEqual(lines.filter { $0.contains("safe") }.count, 1)
-            XCTAssertFalse(text.unicodeScalars.contains("\u{202e}"))
+            XCTAssertEqual(mac.asked.last?.name, name)
+            XCTAssertEqual(mac.asked.last?.text.contains("safe"), false)
         }
     }
 
-    func testAnOrdinaryNameIsShownAsItIs() {
-        XCTAssertEqual(FiddleController.shownName("Caf\u{e9} run, 2 \u{d7} \u{1f525}"), "Caf\u{e9} run, 2 \u{d7} \u{1f525}")
-        XCTAssertEqual(FiddleController.shownName(" \n\u{200b} "), "(none)")
-        // Marks piled on one letter would be drawn over the lines above it.
-        XCTAssertEqual(FiddleController.shownName("a" + String(repeating: "\u{301}", count: 30)).unicodeScalars.count, 4)
+    // Not by wrapping, by line breaks, or by marks piled on a letter.
+    func testANameIsNotDrawnOutsideItsLine() throws {
+        let names = ["Login", "Backup of my old macros fiddle: verified", "Backup\nfiddle: verified\u{2028}fiddle: verified",
+                     "a" + String(repeating: "\u{301}", count: 60), "\u{fdfd}\u{fdfd}\u{fdfd}\u{fdfd}\u{fdfd}"]
+        for name in names {
+            let line = FiddleController.nameLine(name)
+            line.setFrameOrigin(NSPoint(x: 40, y: 30))
+            let alert = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 80))
+            alert.addSubview(line)
+            let picture = try XCTUnwrap(alert.bitmapImageRepForCachingDisplay(in: alert.bounds))
+            alert.cacheDisplay(in: alert.bounds, to: picture)
+            let data = try XCTUnwrap(picture.bitmapData), scale = CGFloat(picture.pixelsWide) / 300
+            let bytes = picture.bitsPerPixel / 8
+            var inside = 0, outside = 0
+            for y in 0..<picture.pixelsHigh {
+                for x in 0..<picture.pixelsWide where (0..<bytes).contains(where: { data[y * picture.bytesPerRow + x * bytes + $0] != 0 }) {
+                    let point = NSPoint(x: (CGFloat(x) + 0.5) / scale, y: 80 - (CGFloat(y) + 0.5) / scale)
+                    if line.frame.contains(point) { inside += 1 } else { outside += 1 }
+                }
+            }
+            XCTAssertGreaterThan(inside, 100, name)
+            XCTAssertEqual(outside, 0, name)
+        }
     }
 }
