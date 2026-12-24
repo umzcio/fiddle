@@ -216,6 +216,20 @@ final class FiddleControllerTests: XCTestCase {
         XCTAssertEqual(none.last, "\u{2022} Switch to the Auto Clicker.")
     }
 
+    // The engines have limits of their own, so -60 s would run at full speed.
+    func testAnAlertStatesNumbersAsTheyAreUsed() {
+        for (number, expected) in [(Int.min, ["every 10 ms", "1 times", "1 px every 1 s"]),
+                                   (.max, ["every 1000000000 s", "1000000000 times", "10000 px every 1000000000 s"])] {
+            let mac = FakeMac(), interval = #""intervalMs":\#(number),"repeat":"times","times":\#(number)"#
+            let move = #"{"intervalSec":\#(number),"distancePx":\#(number)}"#
+            controller(on: mac, adopting: #"{"profiles":[{"id":"p1","clicker":{\#(interval)},"keyboard":{\#(interval)},"jiggler":\#(move),"antiAFK":\#(move)}]}"#)
+                .handle(.applyProfile(id: "p1"))
+            for text in expected {
+                XCTAssertGreaterThan(mac.asked.last!.text.components(separatedBy: text).count, 2, "\(text) twice in: \(mac.asked.last!.text)")
+            }
+        }
+    }
+
     // Simple mode and the popover show a rate, and turn it into the interval.
     func testARateIsKeptIfItGivesTheIntervalThatWasStated() {
         func kept(_ rate: Int, _ unit: String, _ intervalMs: Int) -> Bool {

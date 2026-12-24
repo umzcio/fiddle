@@ -276,12 +276,14 @@ final class PageLoadingTests: XCTestCase {
     }
 
     // Another program can store any plain token as an id, also one that is not a
-    // number, or too large a one to count on from.
-    func testWhatIsMadeNextIsSavedWhateverTheStoredIds() async throws {
-        let stored = ["1e300", "9007199254740993", "Infinity", "999999999", "1000000000"]
-        let controller = FiddleController.forTesting()
-        controller.store.setMacros(stored.map { Macro(id: "m" + $0, name: $0, steps: []) })
-        controller.store.setProfiles(stored.map { .forTesting(id: "p" + $0, name: $0) })
+    // number, or too large a one to count on from. And it can store numbers that
+    // the page, where they are all doubles, would not send back whole.
+    func testWhatIsMadeNextIsSavedWhateverIsStored() async throws {
+        let ids = ["1e300", "9007199254740993", "Infinity", "999999999", "1000000000"]
+        let huge = ["intervalMs", "times", "x", "y", "rate", "intervalSec", "distancePx", "ms"].map { "\"\($0)\":\(Int.max)" }.joined(separator: ",")
+        let macros = ids.map { #"{"id":"m\#($0)","steps":[{\#(huge)}]}"# }
+        let profiles = ids.map { #"{"id":"p\#($0)","clicker":{\#(huge)},"keyboard":{\#(huge)},"jiggler":{\#(huge)},"antiAFK":{\#(huge)}}"# }
+        let controller = FiddleController.forTesting(savedBlob: Data("{\"macros\":[\(macros.joined(separator: ","))],\"profiles\":[\(profiles.joined(separator: ","))]}".utf8))
         let bridge = try await openPage(controller)
         _ = try await bridge.webView.evaluateJavaScript("""
             document.querySelector('.app[data-cat="sequencer"]').click();

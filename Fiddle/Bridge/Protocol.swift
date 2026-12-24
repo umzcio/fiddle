@@ -365,19 +365,29 @@ extension Event: Encodable {
 // memberwise initializer is preserved (used extensively throughout the codebase).
 // Encoding remains synthesized. Only Decodable is overridden here.
 
+/// Limits for the numbers in stored mode settings, like those of a step (see
+/// StepBounds). An engine then runs with the numbers the page shows and an alert
+/// states, and the page can send them back: it has every number as a double.
+enum ConfigBounds {
+    static func intervalMs(_ v: Int) -> Int { min(max(v, ClickEngine.minIntervalMs), 1_000_000_000_000) }
+    /// An interval in seconds, a number of repeats, or a rate.
+    static func count(_ v: Int) -> Int { min(max(v, 1), 1_000_000_000) }
+    static func distance(_ v: Int) -> Int { min(max(v, 1), 10_000) }
+}
+
 extension ClickerConfig {
     private enum CodingKeys: String, CodingKey { case intervalMs, button, clickType, `repeat`, times, position, x, y, rate, rateUnit }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        intervalMs = try c.decodeIfPresent(Int.self,          forKey: .intervalMs) ?? 100
+        intervalMs = ConfigBounds.intervalMs(try c.decodeIfPresent(Int.self, forKey: .intervalMs) ?? 100)
         button     = try c.decodeIfPresent(MouseButton.self,  forKey: .button)     ?? .left
         clickType  = try c.decodeIfPresent(ClickType.self,    forKey: .clickType)  ?? .single
         `repeat`   = try c.decodeIfPresent(RepeatMode.self,   forKey: .repeat)     ?? .until
-        times      = try c.decodeIfPresent(Int.self,          forKey: .times)      ?? 50
+        times      = ConfigBounds.count(try c.decodeIfPresent(Int.self, forKey: .times) ?? 50)
         position   = try c.decodeIfPresent(PositionMode.self, forKey: .position)   ?? .current
-        x          = try c.decodeIfPresent(Int.self,          forKey: .x)          ?? 640
-        y          = try c.decodeIfPresent(Int.self,          forKey: .y)          ?? 480
-        rate       = try c.decodeIfPresent(Int.self,          forKey: .rate)       ?? 5
+        x          = StepBounds.coordinate(try c.decodeIfPresent(Int.self, forKey: .x) ?? 640)
+        y          = StepBounds.coordinate(try c.decodeIfPresent(Int.self, forKey: .y) ?? 480)
+        rate       = ConfigBounds.count(try c.decodeIfPresent(Int.self, forKey: .rate) ?? 5)
         rateUnit   = try c.decodeIfPresent(String.self,       forKey: .rateUnit)   ?? "minute"
     }
 }
@@ -386,8 +396,8 @@ extension JigglerConfig {
     private enum CodingKeys: String, CodingKey { case intervalSec, distancePx, mode, keepAwake, idleOnly }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        intervalSec = try c.decodeIfPresent(Int.self,        forKey: .intervalSec) ?? 30
-        distancePx  = try c.decodeIfPresent(Int.self,        forKey: .distancePx)  ?? 40
+        intervalSec = ConfigBounds.count(try c.decodeIfPresent(Int.self, forKey: .intervalSec) ?? 30)
+        distancePx  = ConfigBounds.distance(try c.decodeIfPresent(Int.self, forKey: .distancePx) ?? 40)
         mode        = try c.decodeIfPresent(JiggleStyle.self, forKey: .mode)        ?? .zen
         keepAwake   = try c.decodeIfPresent(Bool.self,        forKey: .keepAwake)   ?? true
         idleOnly    = try c.decodeIfPresent(Bool.self,        forKey: .idleOnly)    ?? true
@@ -407,8 +417,8 @@ extension AntiAFKConfig {
     private enum CodingKeys: String, CodingKey { case intervalSec, distancePx, keepAwake }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        intervalSec = try c.decodeIfPresent(Int.self,  forKey: .intervalSec) ?? 60
-        distancePx  = try c.decodeIfPresent(Int.self,  forKey: .distancePx)  ?? 30
+        intervalSec = ConfigBounds.count(try c.decodeIfPresent(Int.self, forKey: .intervalSec) ?? 60)
+        distancePx  = ConfigBounds.distance(try c.decodeIfPresent(Int.self, forKey: .distancePx) ?? 30)
         keepAwake   = try c.decodeIfPresent(Bool.self, forKey: .keepAwake)   ?? true
     }
 }
@@ -419,9 +429,9 @@ extension KeyboardConfig {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let rawCombo = try c.decodeIfPresent(String.self, forKey: .combo) ?? "Space"
         combo      = HotkeyCombo.parse(rawCombo).flatMap(HotkeyCombo.string) ?? "Space"
-        intervalMs = try c.decodeIfPresent(Int.self,        forKey: .intervalMs) ?? 1000
+        intervalMs = ConfigBounds.intervalMs(try c.decodeIfPresent(Int.self, forKey: .intervalMs) ?? 1000)
         `repeat`   = try c.decodeIfPresent(RepeatMode.self, forKey: .repeat)     ?? .until
-        times      = try c.decodeIfPresent(Int.self,        forKey: .times)      ?? 50
+        times      = ConfigBounds.count(try c.decodeIfPresent(Int.self, forKey: .times) ?? 50)
     }
 }
 

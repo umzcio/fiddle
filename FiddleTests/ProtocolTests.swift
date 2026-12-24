@@ -255,6 +255,13 @@ final class ProtocolTests: XCTestCase {
         XCTAssertThrowsError(try Bridge.decodeCommand(from: ["a", "b"]))
     }
 
+    // In the page every number is a double. A stored one that would come back as
+    // no Int would take the whole command with it.
+    func testAStoredRepeatCountComesBackFromThePage() throws {
+        let stored = try JSONDecoder().decode(RecorderConfig.self, from: Data(#"{"repeat":"times","times":\#(Int.max)}"#.utf8))
+        XCTAssertEqual(Int(exactly: Double(stored.times)), stored.times)
+    }
+
     func testDecodeRejectsFractionalIntField() throws {
         let json = #"{"type":"start","mode":"clicker","config":{"intervalMs":250.5,"button":"left","clickType":"single","repeat":"until","times":50,"position":"current","x":0,"y":0}}"#
         XCTAssertThrowsError(try Bridge.decodeCommand(from: try object(json)))

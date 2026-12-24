@@ -47,6 +47,15 @@ struct RecorderConfig: Codable, Equatable {
     var times: Int
 }
 
+extension RecorderConfig {
+    private enum CodingKeys: String, CodingKey { case `repeat`, times }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        `repeat` = try c.decodeIfPresent(RepeatMode.self, forKey: .repeat) ?? .until
+        times    = ConfigBounds.count(try c.decodeIfPresent(Int.self, forKey: .times) ?? 5)
+    }
+}
+
 /// A display projection of the sequence for the UI step list. `label` is the
 /// human-readable text; the typed fields below are what the sequencer's
 /// import reads, so it never has to parse the label.
