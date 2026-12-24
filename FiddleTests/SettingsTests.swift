@@ -492,6 +492,18 @@ final class SettingsSealTests: XCTestCase {
         XCTAssertEqual(defaults.data(forKey: "fiddle.settings.v1.rejected"), Data(planted.utf8))
     }
 
+    // The first can be the user's own: 1.1.2 rejects those of later releases.
+    func testRejectedSettingsAreKeptBesideEarlierOnes() {
+        let keys = SuiteKeyStore(defaults), kept = "fiddle.settings.v1.rejected"
+        _ = keys.key
+        for blob in ["own", "planted", "planted", "own", "planted again"] {
+            defaults.set(Data(blob.utf8), forKey: "fiddle.settings.v1")
+            XCTAssertTrue(SettingsStore(defaults: defaults, keys: keys).didRejectTamperedSettings)
+        }
+        XCTAssertEqual([kept, kept + ".2", kept + ".3", kept + ".4"].map { defaults.data(forKey: $0).map { String(decoding: $0, as: UTF8.self) } },
+                       ["own", "planted", "planted again", nil])
+    }
+
     func testStrippedSealIsRejected() {
         let keys = SuiteKeyStore(defaults)
         SettingsStore(defaults: defaults, keys: keys).setPref("skin", .string("cobalt"))
@@ -762,14 +774,22 @@ final class SettingsSealTests: XCTestCase {
         XCTAssertEqual(SettingsStore(defaults: defaults, keys: keys).settings, store.settings)
     }
 
-    // As 1.1.5 saved them, sealed: still both unverified after they are told apart.
-    func testSealedItemsThatShareAnIdStayUnverified() {
-        let store = adoptedStore()
-        store.setMacros([store.settings.macros[0], Macro(id: "m9", name: "other", steps: [click11])])
-        let reloaded = SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults))
-        XCTAssertNil(reloaded.adoption)
-        XCTAssertEqual(reloaded.settings.macros.map(\.id), ["m9", "m1"])
-        XCTAssertTrue(reloaded.isUnverifiedMacro("m1"))
+    // As 1.1.5 saved them, sealed. The user was only ever shown the first of
+    // two, so accepting that one says nothing about the other.
+    func testSealedItemsThatSharedAnIdAreAcceptedOneByOne() {
+        for accepted in [false, true] {
+            defaults.removePersistentDomain(forName: suite)
+            let store = adoptedStore()
+            store.setMacros([store.settings.macros[0], Macro(id: "m9", name: "other", steps: [click11])])
+            store.setProfiles([store.settings.profiles[0], .forTesting(id: "p9", name: "other")])
+            if accepted { store.confirmMacro("m9"); store.confirmProfile("p9") }
+            let reloaded = SettingsStore(defaults: defaults, keys: SuiteKeyStore(defaults))
+            XCTAssertNil(reloaded.adoption)
+            XCTAssertEqual(reloaded.settings.macros.map(\.id), ["m9", "m1"])
+            XCTAssertEqual(reloaded.settings.profiles.map(\.id), ["p9", "p1"])
+            XCTAssertEqual(["m9", "m1"].map(reloaded.isUnverifiedMacro), [!accepted, true])
+            XCTAssertEqual(["p9", "p1"].map(reloaded.isUnverifiedProfile), [!accepted, true])
+        }
     }
 
     func testDeleteThenUndoKeepsTheFlag() {

@@ -188,10 +188,10 @@ final class FiddleController {
     private func collectStartupNotices() {
         var notices: [String] = []
         if store.didResetToDefaults {
-            notices.append("Saved settings could not be read and were reset to defaults. The unreadable data is kept under the fiddle.settings.v1.backup defaults key.")
+            notices.append("Saved settings could not be read and were reset to defaults. The unreadable data is kept under the fiddle.settings.v1.backup defaults key (numbered if there are several).")
         }
         if store.didRejectTamperedSettings {
-            notices.append("Saved settings were changed outside this version of fiddle (by another program, or by fiddle 1.1.2 or older), so they were not loaded and defaults are in use. The changed data is kept under the fiddle.settings.v1.rejected defaults key.")
+            notices.append("Saved settings were changed outside this version of fiddle (by another program, or by fiddle 1.1.2 or older), so they were not loaded and defaults are in use. The changed data is kept under the fiddle.settings.v1.rejected defaults key (numbered if there are several).")
         }
         if store.didFindSettingsMissing {
             notices.append("fiddle's saved settings were missing, so defaults are in use.")
@@ -209,7 +209,7 @@ final class FiddleController {
             notices.append(Self.hotkeysPutBackMessage(hotkeys.resetActions))
         }
         if store.isSealUnavailable {
-            notices.append("fiddle could not read its settings key from the login keychain, so changes this session will not be saved.")
+            notices.append("fiddle could not read its settings key from the keychain, so changes this session will not be saved.")
         }
         store.acknowledgeReset()
         store.acknowledgeRejection()

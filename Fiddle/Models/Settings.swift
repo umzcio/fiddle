@@ -228,7 +228,7 @@ final class SettingsStore {
                     // the nil bindings make launch reset the hotkeys too.
                     log.error("settings seal did not verify; discarding the stored blob")
                     didRejectTamperedSettings = true
-                    defaults.set(own, forKey: Self.key + ".rejected")
+                    keep(own, as: ".rejected")
                     save()
                 }
             } else {
@@ -264,8 +264,8 @@ final class SettingsStore {
 
     /// Give every macro and profile an id of its own. Releases up to 1.1.4
     /// could save two under one id (delete, New, Undo), and another program can
-    /// write them so. The page would show one while fiddle plays the other, and
-    /// confirming either would confirm both.
+    /// write them so. The page showed and fiddle played only the first, while
+    /// accepting it accepted all, so the others count as unverified.
     private func separateSharedIDs() {
         func separate(_ ids: [String], _ kind: String, _ unverified: inout [String]) -> [String] {
             var seen = Set<String>(), taken = Set(ids), number = 1
@@ -273,7 +273,7 @@ final class SettingsStore {
                 guard !seen.insert(id).inserted else { return id }
                 while !taken.insert(kind + String(number)).inserted { number += 1 }
                 let own = kind + String(number)
-                if unverified.contains(id) { unverified.append(own) }
+                unverified.append(own)
                 return own
             }
         }
@@ -324,9 +324,20 @@ final class SettingsStore {
         } catch {
             didResetToDefaults = true
             log.error("settings decode failed, falling back to defaults: \(String(describing: error), privacy: .public)")
-            defaults.set(data, forKey: Self.key + ".backup")
+            keep(data, as: ".backup")
             return .default
         }
+    }
+
+    /// Keep settings that are given up beside any given up before, which may be
+    /// the user's only copy: 1.1.2 rejects the settings of later releases.
+    private func keep(_ data: Data, as name: String) {
+        var key = Self.key + name, number = 1
+        while let earlier = defaults.data(forKey: key), earlier != data {
+            number += 1
+            key = Self.key + name + ".\(number)"
+        }
+        defaults.set(data, forKey: key)
     }
 
     func acknowledgeReset() { didResetToDefaults = false }
